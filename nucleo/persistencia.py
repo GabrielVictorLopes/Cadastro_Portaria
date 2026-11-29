@@ -1,8 +1,9 @@
-"""Leitura e gravação dos arquivos: configurações, registros e histórico."""
+"""Leitura e gravação dos dados: configurações (JSON), registros e auditoria (SQLite)."""
 
 import csv
 import json
 import os
+import sqlite3
 from datetime import datetime
 
 if os.name == "nt":
@@ -11,9 +12,9 @@ else:
     import fcntl
 
 from nucleo.constantes import (
-    ARQ_BACKUP, ARQ_CONFIG, ARQ_HISTORICO, ARQ_REGISTROS, ARQ_TRAVA, CABECALHO_CSV,
-    CABECALHO_HISTORICO, CHAVES_CSV, CONFIG_PADRAO, FORMATO_DATA_HORA,
-    FORMATO_EVENTO, PALETAS, TIPOS)
+    ARQ_BANCO, ARQ_CONFIG, ARQ_HISTORICO, ARQ_REGISTROS, ARQ_TRAVA, CHAVES_CSV,
+    CONFIG_PADRAO, FORMATO_DATA_HORA, FORMATO_EVENTO, OPERACAO_CRUD, PALETAS, TIPOS)
+from nucleo.banco import COLUNAS_REGISTRO, conectar
 from nucleo.estado import S, config, registros
 from nucleo.utilitarios import (
     CHAVES_CABECALHO, TIPOS_NORMALIZADOS, caminho, converter_data, remover_acentos)
@@ -86,59 +87,80 @@ def salvar_configuracoes():
 
 
 # ======================================================================
-# PERSISTÊNCIA: REGISTROS (CSV, backup, migração)
+# PERSISTÊNCIA: REGISTROS (banco SQLite)
 # ======================================================================
-def copiar_arquivo(origem, destino):
-    """Copia um arquivo byte a byte."""
-    with open(origem, "rb") as arquivo_origem, open(destino, "wb") as arquivo_destino:
-        arquivo_destino.write(arquivo_origem.read())
+def gravar_registros():
+    """
+    Grava a lista 'registros' na tabela 'registros' em uma única transação:
+    ou tudo é salvo, ou nada muda no banco. Retorna (ok, mensagem_de_erro).
+    """
+    try:
+        conexao = conectar()
+    except (sqlite3.Error, OSError) as erro:
+        return False, str(erro)
+    try:
+        with conexao:           # confirma no fim; desfaz tudo se algo falhar
+            conexao.execute("DELETE FROM registros")
+            conexao.executemany(
+                f"INSERT INTO registros ({', '.join(COLUNAS_REGISTRO)}) "
+                f"VALUES ({', '.join('?' * len(COLUNAS_REGISTRO))})",
+                [[r[chave] for chave in COLUNAS_REGISTRO] for r in registros])
+        return True, ""
+    except sqlite3.Error as erro:
+        return False, str(erro)
+    finally:
+        conexao.close()
 
 
-def preservar_original():
+def carregar_registros():
     """
-    Guarda uma cópia do registros.csv atual em registros_original_AAAAMMDD_HHMMSS.csv.
-    Usada antes de migrar ou corrigir o arquivo. Nunca sobrescreve outra cópia.
+    Carrega a tabela 'registros' do banco para a lista 'registros'.
+    Na primeira execução depois da versão 3.x, importa os arquivos CSV antigos
+    (registros.csv e historico.csv) para o banco.
+    Nunca fecha o programa: problemas viram avisos.
+    Retorna uma lista de avisos (textos) para mostrar ao usuário.
     """
-    origem = caminho(ARQ_REGISTROS)
-    base = "registros_original_" + datetime.now().strftime("%Y%m%d_%H%M%S")
+    registros.clear()
+    avisos = importar_historico_csv()
+    # A auditoria também guarda os IDs já usados: mesmo que configuracoes.json
+    # se perca, um ID de registro excluído não volta a ser usado.
+    S.proximo_id = max(1, config["proximo_id"], maior_id_historico() + 1)
+    try:
+        conexao = conectar()
+        try:
+            linhas = conexao.execute(
+                f"SELECT {', '.join(COLUNAS_REGISTRO)} FROM registros ORDER BY id"
+            ).fetchall()
+        finally:
+            conexao.close()
+    except (sqlite3.Error, OSError) as erro:
+        return avisos + [f"Não foi possível ler o banco de dados ({ARQ_BANCO}).\n"
+                         f"Detalhe: {erro}"]
+    for linha in linhas:
+        registros.append(dict(zip(COLUNAS_REGISTRO, linha)))
+
+    if not registros and os.path.exists(caminho(ARQ_REGISTROS)):
+        avisos += importar_registros_csv()
+
+    S.proximo_id = max(max((r["id"] for r in registros), default=0) + 1, S.proximo_id)
+    config["proximo_id"] = S.proximo_id
+    return avisos
+
+
+# ======================================================================
+# IMPORTAÇÃO DOS ARQUIVOS CSV DA VERSÃO 3.x
+# ======================================================================
+def guardar_arquivo_importado(nome):
+    """Renomeia um CSV já importado para <nome>_importado_AAAAMMDD_HHMMSS.csv."""
+    base = (os.path.splitext(nome)[0] + "_importado_"
+            + datetime.now().strftime("%Y%m%d_%H%M%S"))
     destino = caminho(base + ".csv")
     numero = 2
     while os.path.exists(destino):
         destino = caminho(f"{base}_{numero}.csv")
         numero += 1
-    copiar_arquivo(origem, destino)
+    os.replace(caminho(nome), destino)
     return os.path.basename(destino)
-
-
-def gravar_registros():
-    """
-    Grava registros.csv de forma segura. Retorna (ok, mensagem_de_erro).
-
-    1) escreve tudo em um arquivo temporário;
-    2) copia o arquivo atual para registros_backup.csv;
-    3) só então substitui o arquivo principal.
-    Se algo falhar, o arquivo principal continua intacto.
-    """
-    arquivo = caminho(ARQ_REGISTROS)
-    temporario = arquivo + ".tmp"
-    try:
-        with open(temporario, "w", newline="", encoding="utf-8-sig") as f:
-            escritor = csv.writer(f, delimiter=";")
-            escritor.writerow(CABECALHO_CSV)
-            for r in registros:
-                escritor.writerow([r[chave] for chave in CHAVES_CSV])
-            f.flush()
-            os.fsync(f.fileno())
-        if os.path.exists(arquivo):
-            copiar_arquivo(arquivo, caminho(ARQ_BACKUP))
-        os.replace(temporario, arquivo)
-        return True, ""
-    except OSError as erro:
-        try:
-            os.remove(temporario)
-        except OSError:
-            pass
-        return False, str(erro)
 
 
 def ler_linhas_csv(arquivo):
@@ -184,59 +206,27 @@ def validar_dados_csv(dados):
     return ""
 
 
-def carregar_registros():
+def ler_registros_csv(arquivo):
     """
-    Carrega registros.csv para a lista 'registros'.
-
+    Lê um registros.csv de qualquer versão anterior. Retorna (lista, avisos).
     - Preserva os IDs do arquivo (IDs repetidos ou inválidos recebem novo ID).
-    - Migra formatos antigos (sem cabeçalho / sem ID / sem os novos campos).
-    - Linhas inválidas NÃO são apagadas do disco: antes de qualquer correção
-      ou migração, uma cópia do arquivo original é guardada.
-    - Nunca fecha o programa: problemas viram avisos.
-
-    Retorna uma lista de avisos (textos) para mostrar ao usuário.
+    - Entende formatos antigos (sem cabeçalho / sem ID / sem os novos campos).
+    - Linhas inválidas são ignoradas e viram avisos.
     """
-    registros.clear()
-    avisos = []
-    arquivo = caminho(ARQ_REGISTROS)
-    # O histórico também guarda os IDs já usados: mesmo que configuracoes.json
-    # se perca, um ID de registro excluído não volta a ser usado.
-    S.proximo_id = max(1, config["proximo_id"], maior_id_historico() + 1)
-    if not os.path.exists(arquivo):
-        return avisos
-
-    try:
-        linhas = ler_linhas_csv(arquivo)
-    except (OSError, csv.Error, ValueError):
-        try:
-            copia = preservar_original()
-            avisos.append("Não foi possível ler o arquivo registros.csv. O sistema "
-                          f"iniciará vazio; o arquivo original foi guardado em {copia}.")
-        except OSError:
-            avisos.append("Não foi possível ler o arquivo registros.csv e nem "
-                          "guardar uma cópia dele. Salvar novos dados pode "
-                          "sobrescrevê-lo: faça uma cópia manual antes de continuar.")
-        return avisos
-
-    precisa_regravar = False
+    lista, avisos = [], []
+    linhas = ler_linhas_csv(arquivo)
     chaves_cabecalho = None
     if linhas and linhas[0][1][0].casefold() == "id":
         chaves_cabecalho = [CHAVES_CABECALHO.get(remover_acentos(c))
                             for c in linhas[0][1]]
-        if chaves_cabecalho != CHAVES_CSV:
-            precisa_regravar = True                 # formato antigo: migrar
         # Colunas de cabeçalho vazias (ex.: ';' extras deixados pelo Excel) não contam
         if any(chave is None and celula != ""
                for chave, celula in zip(chaves_cabecalho, linhas[0][1])):
-            avisos.append("O arquivo tem colunas desconhecidas, que não serão "
-                          "mantidas no novo arquivo (o original será guardado).")
+            avisos.append("O arquivo tem colunas desconhecidas, que não foram importadas.")
         linhas = linhas[1:]
-    elif linhas:
-        precisa_regravar = True                     # sem cabeçalho: migrar
 
     sem_id = []                 # registros que receberão um ID novo
     ids_usados = set()
-
     for numero_linha, l in linhas:
         if chaves_cabecalho is not None:
             dados = montar_dados_da_linha(chaves_cabecalho, l)
@@ -251,109 +241,140 @@ def carregar_registros():
             continue
 
         # Tipo digitado sem acento ou com outras maiúsculas ('funcionario') é corrigido
-        tipo = TIPOS_NORMALIZADOS.get(remover_acentos(dados["tipo"]))
-        if tipo is not None and tipo != dados["tipo"]:
-            dados["tipo"] = tipo
-            precisa_regravar = True
-
+        dados["tipo"] = TIPOS_NORMALIZADOS.get(remover_acentos(dados["tipo"]), dados["tipo"])
         erro = validar_dados_csv(dados)
         if erro != "":
             avisos.append(f"Linha {numero_linha}: {erro} (ignorada).")
             continue
-
         # Padroniza as datas (ex.: '6/1/2026 9:30' -> '06/01/2026 09:30')
         for chave in ("entrada", "saida"):
             if dados[chave] != "":
-                padronizada = converter_data(dados[chave]).strftime(FORMATO_DATA_HORA)
-                if padronizada != dados[chave]:
-                    dados[chave] = padronizada
-                    precisa_regravar = True
+                dados[chave] = converter_data(dados[chave]).strftime(FORMATO_DATA_HORA)
 
         texto_id = dados.get("id", "")
         if texto_id.isdigit() and int(texto_id) > 0 and int(texto_id) not in ids_usados:
             dados["id"] = int(texto_id)
             ids_usados.add(dados["id"])
-            registros.append(dados)
+            lista.append(dados)
         else:
             if texto_id != "":
                 avisos.append(f"Linha {numero_linha}: ID inválido ou repetido "
                               "(um novo ID foi gerado).")
             sem_id.append(dados)
 
-    S.proximo_id = max(max(ids_usados, default=0) + 1, S.proximo_id)
+    proximo = max(max(ids_usados, default=0) + 1, S.proximo_id)
     for dados in sem_id:
-        dados["id"] = S.proximo_id
-        S.proximo_id += 1
-        registros.append(dados)
-    registros.sort(key=lambda r: r["id"])
-    config["proximo_id"] = S.proximo_id
+        dados["id"] = proximo
+        proximo += 1
+        lista.append(dados)
+    lista.sort(key=lambda r: r["id"])
+    return lista, avisos
 
-    if sem_id or any(a.startswith("Linha") for a in avisos):
-        precisa_regravar = True
-    if precisa_regravar:
-        try:
-            copia = preservar_original()
-        except OSError:
-            avisos.append("Não foi possível guardar uma cópia do arquivo original; "
-                          "por segurança, ele NÃO foi alterado agora. Porém, o próximo "
-                          "salvamento vai regravá-lo sem as linhas com problema: faça "
-                          "uma cópia manual de registros.csv antes de continuar.")
-            return avisos
-        ok, erro = gravar_registros()
-        if ok:
-            avisos.append(f"Arquivo atualizado para o formato atual. Cópia do "
-                          f"original guardada em {copia}.")
-        else:
-            avisos.append(f"Não foi possível regravar o arquivo ({erro}). "
-                          f"O original continua intacto.")
-    return avisos
+
+def importar_registros_csv():
+    """
+    Importa o registros.csv da versão 3.x para o banco (só quando o banco
+    ainda não tem registros). O arquivo original é guardado, nunca apagado.
+    Retorna a lista de avisos.
+    """
+    try:
+        lista, avisos = ler_registros_csv(caminho(ARQ_REGISTROS))
+    except (OSError, csv.Error, ValueError) as erro:
+        return [f"Não foi possível importar o arquivo {ARQ_REGISTROS} ({erro}). "
+                "O arquivo não foi alterado."]
+    registros[:] = lista
+    ok, erro = gravar_registros()
+    if not ok:
+        registros.clear()
+        return avisos + [f"Não foi possível importar {ARQ_REGISTROS} para o banco "
+                         f"({erro}). O arquivo não foi alterado."]
+    try:
+        copia = guardar_arquivo_importado(ARQ_REGISTROS)
+    except OSError:
+        copia = ARQ_REGISTROS
+    return avisos + [f"{len(lista)} registro(s) do arquivo {ARQ_REGISTROS} (versão "
+                     f"anterior) foram importados para o banco de dados. O arquivo "
+                     f"original foi guardado como {copia}."]
+
+
+def importar_historico_csv():
+    """
+    Importa o historico.csv da versão 3.x para a tabela de auditoria (só
+    quando ela ainda está vazia). Só as operações CRUD são importadas.
+    Retorna a lista de avisos.
+    """
+    if not os.path.exists(caminho(ARQ_HISTORICO)):
+        return []
+    try:
+        conexao = conectar()
+    except (sqlite3.Error, OSError):
+        return []
+    try:
+        (total,) = conexao.execute("SELECT COUNT(*) FROM auditoria").fetchone()
+        if total > 0:
+            return []
+        linhas = ler_linhas_csv(caminho(ARQ_HISTORICO))
+        eventos = [(l[0], OPERACAO_CRUD[l[1]], l[1], l[2], l[3], l[4])
+                   for _, l in linhas if len(l) >= 5 and l[1] in OPERACAO_CRUD]
+        with conexao:
+            conexao.executemany(
+                "INSERT INTO auditoria (data_hora, operacao, acao, registro_id, nome, "
+                "descricao) VALUES (?, ?, ?, ?, ?, ?)", eventos)
+    except (sqlite3.Error, OSError, csv.Error, ValueError) as erro:
+        return [f"Não foi possível importar o arquivo {ARQ_HISTORICO} ({erro})."]
+    finally:
+        conexao.close()
+    try:
+        guardar_arquivo_importado(ARQ_HISTORICO)
+    except OSError:
+        pass
+    return []
 
 
 # ======================================================================
-# PERSISTÊNCIA: HISTÓRICO DE ATIVIDADES
+# PERSISTÊNCIA: AUDITORIA (só operações CRUD sobre os cadastros)
 # ======================================================================
 def registrar_historico(acao, numero_id, nome, descricao):
     """
-    Acrescenta uma linha em historico.csv. Retorna True se gravou.
-    Observação: é um registro LOCAL e comum; quem tem acesso à pasta pode
-    editar o arquivo. Não é uma auditoria inviolável.
+    Grava uma linha na tabela de auditoria. Retorna True se gravou.
+    'acao' é Cadastro, Consulta, Edição, Saída ou Exclusão; a operação CRUD
+    correspondente (Create, Read, Update, Delete) é gravada junto.
     """
-    arquivo = caminho(ARQ_HISTORICO)
     try:
-        if not os.path.exists(arquivo):
-            with open(arquivo, "w", newline="", encoding="utf-8-sig") as f:
-                csv.writer(f, delimiter=";").writerow(CABECALHO_HISTORICO)
-        with open(arquivo, "a", newline="", encoding="utf-8") as f:
-            csv.writer(f, delimiter=";").writerow(
-                [datetime.now().strftime(FORMATO_EVENTO), acao, numero_id,
-                 nome, descricao])
+        conexao = conectar()
+        try:
+            with conexao:
+                conexao.execute(
+                    "INSERT INTO auditoria (data_hora, operacao, acao, registro_id, nome, "
+                    "descricao) VALUES (?, ?, ?, ?, ?, ?)",
+                    (datetime.now().strftime(FORMATO_EVENTO), OPERACAO_CRUD[acao], acao,
+                     str(numero_id), nome, descricao))
+        finally:
+            conexao.close()
         return True
-    except OSError:
+    except (sqlite3.Error, OSError):
         S.falha_historico = True        # a interface avisa o usuário
         return False
 
 
 def ler_historico():
-    """Lê historico.csv. Retorna lista de dicionários, do evento mais novo ao mais antigo."""
-    arquivo = caminho(ARQ_HISTORICO)
-    if not os.path.exists(arquivo):
-        return []
+    """Lê a auditoria. Retorna lista de dicionários, do evento mais novo ao mais antigo."""
     try:
-        linhas = ler_linhas_csv(arquivo)
-    except (OSError, csv.Error, ValueError):
+        conexao = conectar()
+        try:
+            linhas = conexao.execute(
+                "SELECT data_hora, operacao, acao, registro_id, nome, descricao "
+                "FROM auditoria ORDER BY id DESC").fetchall()
+        finally:
+            conexao.close()
+    except (sqlite3.Error, OSError):
         return []
-    eventos = []
-    for _, l in linhas:
-        if l[0] == CABECALHO_HISTORICO[0] or len(l) < 5:
-            continue
-        eventos.append({"data": l[0], "acao": l[1], "id": l[2], "nome": l[3],
-                        "descricao": l[4]})
-    eventos.reverse()
-    return eventos
+    return [{"data": l[0], "operacao": l[1], "acao": l[2], "id": l[3], "nome": l[4],
+             "descricao": l[5]} for l in linhas]
 
 
 def maior_id_historico():
-    """Maior ID de registro citado no histórico (0 se não houver)."""
+    """Maior ID de registro citado na auditoria (0 se não houver)."""
     ids = [int(e["id"]) for e in ler_historico() if e["id"].isdigit()]
     return max(ids, default=0)
 
@@ -366,7 +387,7 @@ def filtrar_historico(eventos, texto="", acao="Todas", data_ini=None, data_fim=N
         if acao != "Todas" and e["acao"] != acao:
             continue
         if texto != "":
-            campos = (e["nome"], e["descricao"], e["id"], e["acao"])
+            campos = (e["nome"], e["descricao"], e["id"], e["acao"], e["operacao"])
             if not any(texto in remover_acentos(c) for c in campos):
                 continue
         if data_ini is not None or data_fim is not None:

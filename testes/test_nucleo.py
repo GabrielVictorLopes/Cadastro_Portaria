@@ -10,25 +10,28 @@ nunca é lida nem alterada.
 
 import os
 import shutil
+import sqlite3
 import tempfile
 import unittest
-from datetime import date, datetime
+from datetime import date, datetime, time
 from unittest import mock
 
 from nucleo.constantes import CONFIG_PADRAO
 from nucleo.estado import S, config, registros
-from nucleo import calculos, consultas, exportacao, operacoes, persistencia, validacoes
+from nucleo import (
+    autenticacao, calculos, consultas, exportacao, modulos, operacoes, persistencia,
+    validacoes)
 
 AGORA = datetime(2026, 10, 29, 18, 0)
 HOJE = AGORA.date()
 
 
 def registro(**campos):
-    """Registro completo com valores padrão (sobrescritos por 'campos')."""
-    base = {"id": 1, "nome": "Ana Lima", "tipo": "Visitante", "motivo": "",
-            "entrada": "29/10/2026 10:00", "saida": "", "telefone": "",
-            "empresa": "", "visitado": "", "observacoes": "", "placa": "",
-            "modelo": "", "cor": ""}
+    """Registro completo e válido (todos os obrigatórios), sobrescrito por 'campos'."""
+    base = {"id": 1, "nome": "Ana Lima", "tipo": "Visitante", "motivo": "Visita",
+            "entrada": "29/10/2026 10:00", "saida": "", "telefone": "(31) 3333-4444",
+            "empresa": "", "visitado": "Carla Mendes", "observacoes": "", "placa": "",
+            "modelo": "", "cor": "", "cpf": "111.444.777-35"}
     base.update(campos)
     return base
 
@@ -108,7 +111,8 @@ class TesteValidacaoCampos(BaseTeste):
 
     def test_normalizacao(self):
         dados, erro = self.validar(nome=" Ana   Souza ", entrada="1/10/2026 9:05",
-                                   placa="abc-1234", telefone="31987654321")
+                                   placa="abc-1234", modelo="Gol", cor="Prata",
+                                   telefone="31987654321")
         self.assertIsNone(erro)
         self.assertEqual(dados["nome"], "Ana Souza")
         self.assertEqual(dados["entrada"], "01/10/2026 09:05")
@@ -125,7 +129,7 @@ class TesteValidacaoCampos(BaseTeste):
     def test_tipo_e_motivo(self):
         self.assertEqual(self.validar(tipo="Gerente")[1][0], "tipo")
         self.assertEqual(self.validar(motivo="Passeio")[1][0], "motivo")
-        self.assertIsNone(self.validar(motivo="")[1])
+        self.assertEqual(self.validar(motivo="")[1][0], "motivo")       # obrigatório
 
     def test_telefone(self):
         self.assertEqual(validacoes.validar_telefone("3133334444"), (True, "(31) 3333-4444"))
@@ -136,12 +140,60 @@ class TesteValidacaoCampos(BaseTeste):
         self.assertFalse(validacoes.validar_telefone("23987654321")[0])    # DDD 23 não existe
 
     def test_placa_e_cor(self):
-        self.assertIsNone(self.validar(placa="ABC1D23")[1])
-        self.assertEqual(self.validar(placa="AB12345")[1][0], "placa")
-        self.assertEqual(self.validar(cor="Azul2")[1][0], "cor")
+        veiculo = {"modelo": "Onix", "cor": "Prata"}
+        self.assertIsNone(self.validar(placa="ABC1D23", **veiculo)[1])
+        self.assertEqual(self.validar(placa="AB12345", **veiculo)[1][0], "placa")
+        self.assertEqual(self.validar(placa="ABC1234", modelo="Gol", cor="Azul2")[1][0],
+                         "cor")
+
+    def test_campos_sempre_obrigatorios(self):
+        for campo in ("nome", "cpf", "telefone", "motivo", "entrada"):
+            with self.subTest(campo=campo):
+                self.assertEqual(self.validar(**{campo: ""})[1][0], campo)
+        self.assertEqual(self.validar(tipo="")[1][0], "tipo")
+
+    def test_obrigatorios_conforme_o_tipo(self):
+        # Empresa: obrigatória para Entregador e Funcionário
+        self.assertEqual(self.validar(tipo="Entregador", empresa="")[1][0], "empresa")
+        self.assertEqual(self.validar(tipo="Funcionário", empresa="", visitado="")[1][0],
+                         "empresa")
+        self.assertIsNone(self.validar(tipo="Funcionário", empresa="Limpa Fácil",
+                                       visitado="")[1])
+        # Pessoa visitada: obrigatória para Visitante e Entregador
+        self.assertEqual(self.validar(visitado="")[1][0], "visitado")
+        self.assertEqual(self.validar(tipo="Entregador", empresa="Correios",
+                                      visitado="")[1][0], "visitado")
+        # Morador: nem empresa nem pessoa visitada
+        self.assertIsNone(self.validar(tipo="Morador", motivo="Moradia", visitado="")[1])
+        self.assertTrue(validacoes.eh_obrigatorio("empresa", "Entregador"))
+        self.assertFalse(validacoes.eh_obrigatorio("empresa", "Visitante"))
+        self.assertFalse(validacoes.eh_obrigatorio("saida", "Visitante"))
+
+    def test_registro_de_veiculo(self):
+        """Placa opcional; com placa, modelo e cor são obrigatórios (e vice-versa)."""
+        self.assertIsNone(self.validar()[1])                            # sem veículo
+        self.assertEqual(self.validar(placa="ABC1234")[1][0], "modelo")
+        self.assertEqual(self.validar(placa="ABC1234", modelo="Gol")[1][0], "cor")
+        self.assertEqual(self.validar(modelo="Gol", cor="Preto")[1][0], "placa")
+
+    def test_cpf(self):
+        # CPF válido (dígitos verificadores corretos), em vários formatos de entrada
+        self.assertEqual(validacoes.validar_cpf("111.444.777-35"),
+                         (True, "111.444.777-35"))
+        self.assertEqual(validacoes.validar_cpf("11144477735"), (True, "111.444.777-35"))
+        self.assertEqual(validacoes.validar_cpf(""), (True, ""))
+        self.assertFalse(validacoes.validar_cpf("111.444.777-30")[0])     # dígito errado
+        self.assertFalse(validacoes.validar_cpf("111.444.777")[0])       # incompleto
+        self.assertFalse(validacoes.validar_cpf("111.111.111-11")[0])    # todos iguais
+        dados, erro = self.validar(cpf="111.444.777-35")
+        self.assertIsNone(erro)
+        self.assertEqual(dados["cpf"], "111.444.777-35")
+        self.assertEqual(self.validar(cpf="123.456.789-00")[1][0], "cpf")
 
     def test_limites_de_tamanho(self):
         self.assertEqual(self.validar(empresa="x" * 61)[1][0], "empresa")
+        self.assertEqual(self.validar(placa="ABC1234", modelo="x" * 31, cor="Azul")[1][0],
+                         "modelo")
         self.assertEqual(self.validar(observacoes="x" * 201)[1][0], "observacoes")
 
     def test_texto_que_vira_formula_recusado(self):
@@ -150,6 +202,22 @@ class TesteValidacaoCampos(BaseTeste):
                 self.assertEqual(self.validar(observacoes=valor)[1][0], "observacoes")
         self.assertEqual(self.validar(empresa="=1+1")[1][0], "empresa")
         self.assertIsNone(self.validar(observacoes="Entrega - caixa grande")[1])
+
+    def test_segunda_entrada_sem_saida_bloqueada(self):
+        registros.append(registro(id=1, nome="Ana Lima", cpf="111.444.777-35"))
+        # mesma pessoa (mesmo CPF), ainda dentro: bloqueia
+        self.assertEqual(validacoes.entrada_em_aberto(registro(nome="Ana L Lima"))["id"], 1)
+        # editando o próprio registro: permitido
+        self.assertIsNone(validacoes.entrada_em_aberto(registro(), ignorar_id=1))
+        # outra pessoa, ou entrada já com saída (registro retroativo): permitido
+        self.assertIsNone(validacoes.entrada_em_aberto(registro(cpf="529.982.247-25")))
+        self.assertIsNone(validacoes.entrada_em_aberto(registro(saida="29/10/2026 11:00")))
+        # depois que a primeira entrada tem saída, uma nova entrada é aceita
+        registros[0]["saida"] = "29/10/2026 11:00"
+        self.assertIsNone(validacoes.entrada_em_aberto(registro()))
+        # registro antigo sem CPF: compara pelo nome
+        registros.append(registro(id=2, nome="Bia Souza", cpf=""))
+        self.assertEqual(validacoes.entrada_em_aberto(registro(nome="BIA SOUZA"))["id"], 2)
 
     def test_duplicidade(self):
         registros.append(registro(id=1, nome="Ana Lima"))
@@ -188,7 +256,7 @@ class TesteCalculos(BaseTeste):
     def test_filtro_de_situacao(self):
         excedido = registro(entrada="29/10/2026 08:00")
         no_prazo = registro(entrada="29/10/2026 17:00")
-        self.assertTrue(calculos.situacao_confere(excedido, "No local", AGORA))
+        self.assertTrue(calculos.situacao_confere(excedido, "Dentro", AGORA))
         self.assertTrue(calculos.situacao_confere(excedido, "Excedido", AGORA))
         self.assertFalse(calculos.situacao_confere(excedido, "No prazo", AGORA))
         self.assertTrue(calculos.situacao_confere(no_prazo, "No prazo", AGORA))
@@ -202,7 +270,7 @@ class TesteConsultas(BaseTeste):
         super().setUp()
         self.lista = [
             registro(id=7, nome="João Silva", telefone="(31) 98765-4321", placa="ABC1234",
-                     observacoes="segredo"),
+                     modelo="Gol", cor="Prata", observacoes="segredo"),
             registro(id=8, nome="Maria", tipo="Entregador", empresa="Rápido Express",
                      motivo="Entrega", entrada="28/10/2026 10:00", saida="28/10/2026 11:00"),
             registro(id=9, nome="Paulo", entrada="19/10/2026 10:00", saida="19/10/2026 11:00"),
@@ -233,12 +301,37 @@ class TesteConsultas(BaseTeste):
         self.assertEqual(consultas.intervalo_periodo("Últimos 7 dias", HOJE),
                          (date(2026, 10, 23), HOJE))
 
+    def test_filtro_por_horario_de_entrada(self):
+        self.lista.append(registro(id=10, entrada="27/10/2026 23:30"))
+        self.lista.append(registro(id=11, entrada="27/10/2026 07:15"))
+        self.assertEqual(self.ids(hora_ini=time(10, 0), hora_fim=time(10, 0)), [7, 8, 9])
+        self.assertEqual(self.ids(hora_ini=time(7, 0), hora_fim=time(9, 59)), [11])
+        self.assertEqual(self.ids(hora_ini=time(23, 0)), [10])
+        self.assertEqual(self.ids(hora_fim=time(8, 0)), [11])
+        # 22:00 até 06:00 atravessa a meia-noite
+        self.assertEqual(self.ids(hora_ini=time(22, 0), hora_fim=time(6, 0)), [10])
+
+    def test_filtro_por_empresa_e_veiculo(self):
+        self.assertEqual(self.ids(empresa="EXPRESS"), [8])
+        self.assertEqual(self.ids(veiculo="Com veículo"), [7])
+        self.assertEqual(self.ids(veiculo="Sem veículo"), [8, 9])
+
     def test_indicadores(self):
         self.lista.append(registro(id=10, tipo="Funcionário"))
         ind = consultas.calcular_indicadores(self.lista, HOJE)
         self.assertEqual((ind["total"], ind["dentro"], ind["saiu"]), (4, 2, 2))
         self.assertEqual((ind["entradas_hoje"], ind["visitantes"], ind["funcionarios"]),
                          (2, 1, 1))
+        self.assertEqual(ind["veiculos"], 1)          # João (placa ABC1234) está no local
+
+    def test_indicadores_dentro_por_tipo_somam_o_total_dentro(self):
+        """A linha 'quem está dentro' do painel conta todos os tipos (inclusive entregador)."""
+        for numero, tipo in enumerate(["Entregador", "Morador", "Prestador de serviço"], 20):
+            self.lista.append(registro(id=numero, tipo=tipo))
+        ind = consultas.calcular_indicadores(self.lista, HOJE)
+        por_tipo = ("visitantes", "funcionarios", "prestadores", "moradores", "entregadores")
+        self.assertEqual(ind["entregadores"], 1)
+        self.assertEqual(sum(ind[chave] for chave in por_tipo), ind["dentro"])
 
     def test_ordenacao_por_entrada_e_cronologica(self):
         ordem = sorted(self.lista, key=lambda r: consultas.chave_ordenacao(r, "Entrada"))
@@ -255,9 +348,10 @@ class TesteExportacao(BaseArquivos):
         self.assertEqual(exportacao.proteger_excel(5), "5")
 
     def test_arquivos_do_sistema_protegidos(self):
-        for nome in ("registros.csv", "REGISTROS.CSV", "historico.csv", "configuracoes.json",
-                     "registros_backup.csv", "registros_original_1.csv",
-                     "registros.csv.tmp", "portaria.lock"):
+        for nome in ("portaria.db", "portaria.db-journal", "registros.csv", "REGISTROS.CSV",
+                     "historico.csv", "configuracoes.json", "registros_backup.csv",
+                     "registros_original_1.csv", "registros_importado_20261129_1000.csv",
+                     "registros.csv.tmp", "portaria.lock", "usuarios.db"):
             with self.subTest(nome=nome):
                 self.assertTrue(exportacao.eh_arquivo_do_sistema(self.arquivo(nome)))
         self.assertFalse(exportacao.eh_arquivo_do_sistema(self.arquivo("relatorio.csv")))
@@ -266,7 +360,7 @@ class TesteExportacao(BaseArquivos):
         _, linhas = exportacao.linhas_exportacao_registros(
             [registro(entrada="29/10/2026 08:00"), registro(entrada="29/10/2026 17:00"),
              registro(saida="29/10/2026 11:00")], AGORA)
-        self.assertEqual([l[6] for l in linhas], ["Excedido", "No local", "Saiu"])
+        self.assertEqual([l[6] for l in linhas], ["Excedido", "Dentro", "Saiu"])
 
     def test_gravacao_do_csv(self):
         destino = self.arquivo("saida.csv")
@@ -287,28 +381,57 @@ class TestePersistencia(BaseArquivos):
         self.assertTrue(ok)
         return novo
 
-    def test_cadastro_grava_e_recarrega(self):
-        novo = self.cadastrar(nome="Ana Lima")
-        self.assertEqual(novo["id"], 1)
+    def recarregar(self):
         registros.clear()
-        self.assertEqual(persistencia.carregar_registros(), [])
-        self.assertEqual(registros[0]["nome"], "Ana Lima")
-        self.assertIn("Cadastro", self.ler("historico.csv"))
+        return persistencia.carregar_registros()
 
-    def test_backup_guarda_versao_anterior(self):
-        self.cadastrar(nome="Primeira Pessoa")
-        self.cadastrar(nome="Segunda Pessoa")
-        self.assertNotIn("Segunda", self.ler("registros_backup.csv"))
-        self.assertIn("Segunda", self.ler("registros.csv"))
+    def importados(self, prefixo):
+        return [n for n in os.listdir(self.pasta) if n.startswith(prefixo + "_importado_")]
+
+    def test_cadastro_grava_no_banco_e_recarrega(self):
+        novo = self.cadastrar(nome="Ana Lima", placa="ABC1234", modelo="Gol", cor="Prata")
+        self.assertEqual(novo["id"], 1)
+        self.assertTrue(os.path.exists(self.arquivo("portaria.db")))
+        self.assertEqual(self.recarregar(), [])
+        self.assertEqual((registros[0]["nome"], registros[0]["placa"]), ("Ana Lima", "ABC1234"))
+        evento = persistencia.ler_historico()[0]
+        self.assertEqual((evento["operacao"], evento["acao"]), ("Create", "Cadastro"))
+
+    def test_cpf_persiste_apos_recarregar(self):
+        self.cadastrar(nome="Ana Lima", cpf="529.982.247-25")
+        self.recarregar()
+        self.assertEqual(registros[0]["cpf"], "529.982.247-25")
+
+    def test_csv_antigo_e_importado_para_o_banco(self):
+        """Um registros.csv da versão 3.x (sem CPF) é importado e guardado, não apagado."""
+        self.escrever("registros.csv", self.CABECALHO +
+                      "1;Ana Lima;Visitante;01/10/2026 09:00;;;;;;;;;\n")
+        avisos = self.recarregar()
+        self.assertEqual(registros[0]["cpf"], "")
+        self.assertIn("importados para o banco", " ".join(avisos))
+        self.assertFalse(os.path.exists(self.arquivo("registros.csv")))
+        self.assertEqual(len(self.importados("registros")), 1)
+        # Na próxima execução os dados vêm do banco (sem importar de novo)
+        self.assertEqual(self.recarregar(), [])
+        self.assertEqual(registros[0]["nome"], "Ana Lima")
+
+    def test_csv_nao_e_reimportado_com_banco_preenchido(self):
+        self.cadastrar(nome="Ana Lima")
+        self.escrever("registros.csv", self.CABECALHO +
+                      "9;Outra Pessoa;Visitante;01/10/2026 09:00;;;;;;;;;\n")
+        self.recarregar()
+        self.assertEqual([r["nome"] for r in registros], ["Ana Lima"])
 
     def test_falha_ao_gravar_desfaz_na_memoria(self):
         self.cadastrar(nome="Ana Lima")
-        with mock.patch("nucleo.persistencia.os.replace", side_effect=OSError("bloqueado")):
+        with mock.patch("nucleo.persistencia.conectar",
+                        side_effect=sqlite3.OperationalError("bloqueado")):
             ok, erro = operacoes.operacao_cadastrar(dados_formulario(nome="Outra Pessoa"))
         self.assertFalse(ok)
         self.assertEqual(len(registros), 1)
         self.assertEqual(S.proximo_id, 2)
-        self.assertFalse(os.path.exists(self.arquivo("registros.csv.tmp")))
+        self.recarregar()
+        self.assertEqual(len(registros), 1)          # o banco continua como estava
 
     def test_registrar_saida(self):
         novo = self.cadastrar(entrada="29/10/2026 10:00")
@@ -317,12 +440,33 @@ class TestePersistencia(BaseArquivos):
         self.assertTrue(operacoes.operacao_registrar_saida(novo["id"], "29/10/2026 11:00")[0])
         self.assertEqual(operacoes.operacao_registrar_saida(novo["id"], "29/10/2026 12:00"),
                          (False, "JA_TEM_SAIDA"))
+        self.recarregar()
+        self.assertEqual(registros[0]["saida"], "29/10/2026 11:00")
+        self.assertEqual(persistencia.ler_historico()[0]["operacao"], "Update")
 
-    def test_edicao_registra_campos_alterados(self):
+    def test_auditoria_registra_as_quatro_operacoes_crud(self):
         novo = self.cadastrar()
-        ok, _ = operacoes.operacao_editar(novo["id"], dados_formulario(empresa="Loja X"))
-        self.assertTrue(ok)
-        self.assertIn("Campos alterados: Empresa", self.ler("historico.csv"))
+        operacoes.operacao_consultar(novo["id"])
+        operacoes.operacao_editar(novo["id"], dados_formulario(empresa="Loja X"))
+        operacoes.operacao_excluir([novo["id"]])
+        eventos = list(reversed(persistencia.ler_historico()))
+        self.assertEqual([e["operacao"] for e in eventos],
+                         ["Create", "Read", "Update", "Delete"])
+        self.assertEqual([e["acao"] for e in eventos],
+                         ["Cadastro", "Consulta", "Edição", "Exclusão"])
+        self.assertIn("Campos alterados: Empresa", eventos[2]["descricao"])
+
+    def test_historico_csv_antigo_importado_so_com_crud(self):
+        self.escrever("historico.csv",
+                      "Data/Hora;Ação;ID;Nome;Descrição\n"
+                      "01/10/2026 09:00:00;Cadastro;1;Ana Lima;Entrada registrada\n"
+                      "01/10/2026 09:05:00;Exportação;;;Todos os registros\n"
+                      "01/10/2026 09:06:00;Configuração;;;Tema alterado\n")
+        self.recarregar()
+        eventos = persistencia.ler_historico()
+        self.assertEqual([(e["operacao"], e["acao"]) for e in eventos],
+                         [("Create", "Cadastro")])
+        self.assertEqual(len(self.importados("historico")), 1)
 
     def test_id_nao_reaproveitado_mesmo_sem_configuracoes(self):
         self.cadastrar()
@@ -330,38 +474,54 @@ class TestePersistencia(BaseArquivos):
         operacoes.operacao_excluir([segundo["id"]])
         os.remove(self.arquivo("configuracoes.json"))
         persistencia.carregar_configuracoes()
-        persistencia.carregar_registros()
+        self.recarregar()
         self.assertEqual(self.cadastrar()["id"], 3)
 
-    def test_tipo_sem_acento_e_corrigido(self):
+    def test_tipo_sem_acento_e_corrigido_na_importacao(self):
         self.escrever("registros.csv", self.CABECALHO +
                       "1;Ana Lima;funcionario;01/10/2026 09:00;;;;;;;;;\n")
-        persistencia.carregar_registros()
+        self.recarregar()
         self.assertEqual(registros[0]["tipo"], "Funcionário")
 
     def test_linha_invalida_ignorada_e_original_preservado(self):
         self.escrever("registros.csv", self.CABECALHO +
                       "1;Ana Lima;Gerente;01/10/2026 09:00;;;;;;;;;\n"
                       "2;Bia Souza;Visitante;01/10/2026 09:00;;;;;;;;;\n")
-        avisos = persistencia.carregar_registros()
+        avisos = self.recarregar()
         self.assertEqual([r["id"] for r in registros], [2])
         self.assertTrue(any("Linha 2" in a for a in avisos))
-        copias = [n for n in os.listdir(self.pasta) if n.startswith("registros_original_")]
-        self.assertEqual(len(copias), 1)
+        self.assertEqual(len(self.importados("registros")), 1)
 
-    def test_migracao_de_formato_antigo(self):
+    def test_importacao_de_formato_antigo(self):
         self.escrever("registros.csv", "Ana Lima;Visitante;1/10/2026 9:00;01/10/2026 10:00\n",
                       "cp1252")
-        persistencia.carregar_registros()
+        self.recarregar()
         self.assertEqual(registros[0]["id"], 1)
         self.assertEqual(registros[0]["entrada"], "01/10/2026 09:00")
-        self.assertTrue(self.ler("registros.csv").startswith("ID;Nome"))
 
     def test_ids_repetidos_recebem_novo_id(self):
         linha = "5;Ana Lima;Visitante;01/10/2026 09:00;;;;;;;;;\n"
         self.escrever("registros.csv", self.CABECALHO + linha + linha)
-        persistencia.carregar_registros()
+        self.recarregar()
         self.assertEqual(sorted(r["id"] for r in registros), [5, 6])
+
+    def test_banco_antigo_de_usuarios_e_aproveitado(self):
+        """O usuarios.db da versão 3.x vira o portaria.db, sem perder os usuários."""
+        conexao = sqlite3.connect(self.arquivo("usuarios.db"))
+        conexao.execute("CREATE TABLE usuarios (id INTEGER PRIMARY KEY AUTOINCREMENT, "
+                        "usuario TEXT UNIQUE NOT NULL, sal TEXT NOT NULL, "
+                        "senha_hash TEXT NOT NULL, deve_trocar_senha INTEGER NOT NULL "
+                        "DEFAULT 0)")
+        conexao.execute("INSERT INTO usuarios (usuario, sal, senha_hash) "
+                        "VALUES ('porteiro', 'aa', 'bb')")
+        conexao.commit()
+        conexao.close()
+        self.recarregar()
+        self.assertFalse(os.path.exists(self.arquivo("usuarios.db")))
+        conexao = sqlite3.connect(self.arquivo("portaria.db"))
+        self.addCleanup(conexao.close)
+        self.assertEqual(conexao.execute("SELECT usuario FROM usuarios").fetchall(),
+                         [("porteiro",)])
 
     def test_configuracao_invalida_usa_padrao(self):
         self.escrever("configuracoes.json",
@@ -369,8 +529,9 @@ class TestePersistencia(BaseArquivos):
         persistencia.carregar_configuracoes()
         self.assertEqual(config, CONFIG_PADRAO)
 
-    def test_falha_no_historico_e_sinalizada(self):
-        with mock.patch("builtins.open", side_effect=OSError("bloqueado")):
+    def test_falha_na_auditoria_e_sinalizada(self):
+        with mock.patch("nucleo.persistencia.conectar",
+                        side_effect=sqlite3.OperationalError("bloqueado")):
             self.assertFalse(persistencia.registrar_historico("Cadastro", 1, "Ana", "x"))
         self.assertTrue(S.falha_historico)
 
@@ -380,6 +541,290 @@ class TestePersistencia(BaseArquivos):
         self.addCleanup(primeira.close)
         self.assertFalse(persistencia.obter_trava())
         self.assertIs(S.trava, primeira)
+
+
+# ======================================================================
+# AUTENTICAÇÃO (login)
+# ======================================================================
+class TesteAutenticacao(BaseArquivos):
+    def test_usuario_padrao_criado_e_login_funciona(self):
+        ok, erro = autenticacao.garantir_usuario_padrao()
+        self.assertTrue(ok)
+        self.assertEqual(erro, "")
+        self.assertEqual(
+            autenticacao.verificar_login(autenticacao.USUARIO_PADRAO,
+                                         autenticacao.SENHA_PADRAO),
+            (True, "", True))              # True no final: exige troca de senha
+
+    def test_senha_errada_e_usuario_inexistente_recusados(self):
+        autenticacao.garantir_usuario_padrao()
+        self.assertEqual(autenticacao.verificar_login("admin", "senha_errada"),
+                         (False, "", False))
+        self.assertEqual(autenticacao.verificar_login("ninguem", "qualquer"),
+                         (False, "", False))
+
+    def test_garantir_usuario_padrao_e_idempotente(self):
+        """Chamar duas vezes não deve duplicar nem quebrar o usuário padrão."""
+        autenticacao.garantir_usuario_padrao()
+        ok, erro = autenticacao.garantir_usuario_padrao()
+        self.assertTrue(ok)
+        self.assertEqual(
+            autenticacao.verificar_login(autenticacao.USUARIO_PADRAO,
+                                         autenticacao.SENHA_PADRAO),
+            (True, "", True))
+
+    def test_senha_padrao_exige_troca_e_trocar_senha_desliga_exigencia(self):
+        autenticacao.garantir_usuario_padrao()
+        usuario, senha_antiga = autenticacao.USUARIO_PADRAO, autenticacao.SENHA_PADRAO
+        self.assertEqual(autenticacao.verificar_login(usuario, senha_antiga)[2], True)
+
+        ok, erro = autenticacao.trocar_senha(usuario, "nova_senha_segura")
+        self.assertTrue(ok)
+        self.assertEqual(erro, "")
+
+        # a senha antiga (padrão) não funciona mais...
+        self.assertEqual(autenticacao.verificar_login(usuario, senha_antiga),
+                         (False, "", False))
+        # ...e a nova funciona, sem exigir nova troca
+        self.assertEqual(autenticacao.verificar_login(usuario, "nova_senha_segura"),
+                         (True, "", False))
+
+    def test_senhas_iguais_geram_hashes_diferentes_por_usuario(self):
+        """Sal aleatório por usuário: dois usuários com a mesma senha não têm o mesmo hash."""
+        conexao = autenticacao._conectar()
+        try:
+            autenticacao._inserir_usuario(conexao, "usuario1", "mesma_senha")
+            autenticacao._inserir_usuario(conexao, "usuario2", "mesma_senha")
+            hash1 = conexao.execute(
+                "SELECT senha_hash FROM usuarios WHERE usuario = ?", ("usuario1",)
+            ).fetchone()[0]
+            hash2 = conexao.execute(
+                "SELECT senha_hash FROM usuarios WHERE usuario = ?", ("usuario2",)
+            ).fetchone()[0]
+        finally:
+            conexao.close()
+        self.assertNotEqual(hash1, hash2)
+
+    def test_erro_de_banco_nao_lanca_excecao(self):
+        """Se o arquivo do banco não puder ser aberto, as funções avisam em vez de travar."""
+        with mock.patch("nucleo.autenticacao.sqlite3.connect",
+                        side_effect=autenticacao.sqlite3.OperationalError("bloqueado")):
+            ok, erro = autenticacao.garantir_usuario_padrao()
+            self.assertFalse(ok)
+            self.assertNotEqual(erro, "")
+            ok, erro, deve_trocar_senha = autenticacao.verificar_login("admin", "admin123")
+            self.assertFalse(ok)
+            self.assertNotEqual(erro, "")
+            self.assertFalse(deve_trocar_senha)
+
+    def preparar_admin(self):
+        """Usuário padrão com a senha já trocada (pode autorizar criações)."""
+        autenticacao.garantir_usuario_padrao()
+        autenticacao.trocar_senha(autenticacao.USUARIO_PADRAO, "senha_do_admin")
+
+    def test_criar_usuario_autorizado_permite_login(self):
+        self.preparar_admin()
+        ok, mensagem = autenticacao.criar_usuario("porteiro.joao", "senha123",
+                                                  "admin", "senha_do_admin")
+        self.assertTrue(ok, mensagem)
+        self.assertEqual(autenticacao.verificar_login("porteiro.joao", "senha123"),
+                         (True, "", False))
+        evento = persistencia.ler_historico()[0]
+        self.assertEqual((evento["operacao"], evento["nome"]), ("Create", "porteiro.joao"))
+
+    def test_criar_usuario_exige_autorizacao_valida(self):
+        self.preparar_admin()
+        ok, _ = autenticacao.criar_usuario("intruso", "senha123", "admin", "errada")
+        self.assertFalse(ok)
+        ok, _ = autenticacao.criar_usuario("intruso", "senha123", "ninguem", "x")
+        self.assertFalse(ok)
+        self.assertEqual(autenticacao.verificar_login("intruso", "senha123")[0], False)
+
+    def test_senha_padrao_nao_autoriza_criacao(self):
+        autenticacao.garantir_usuario_padrao()
+        ok, _ = autenticacao.criar_usuario("novo", "senha123", autenticacao.USUARIO_PADRAO,
+                                           autenticacao.SENHA_PADRAO)
+        self.assertFalse(ok)
+
+    def test_criar_usuario_recusa_dados_invalidos_e_repetidos(self):
+        self.preparar_admin()
+        for usuario, senha in [("ab", "senha123"), ("joão", "senha123"),
+                               ("com espaco", "senha123"), ("valido", "123")]:
+            ok, _ = autenticacao.criar_usuario(usuario, senha, "admin", "senha_do_admin")
+            self.assertFalse(ok, usuario)
+        # 'ADMIN' seria confundido com 'admin'
+        ok, mensagem = autenticacao.criar_usuario("ADMIN", "senha123", "admin",
+                                                  "senha_do_admin")
+        self.assertFalse(ok)
+        self.assertIn("Já existe", mensagem)
+
+
+class TesteGerenciamentoUsuarios(BaseArquivos):
+    def setUp(self):
+        super().setUp()
+        autenticacao.garantir_usuario_padrao()
+        autenticacao.trocar_senha("admin", "senha_do_admin")
+
+    def test_cadastrar_listar_e_entrar(self):
+        ok, _ = autenticacao.cadastrar_usuario("porteiro", "porteiro123", "admin")
+        self.assertTrue(ok)
+        self.assertEqual([u["usuario"] for u in autenticacao.listar_usuarios()],
+                         ["admin", "porteiro"])
+        self.assertEqual(autenticacao.verificar_login("porteiro", "porteiro123"),
+                         (True, "", False))
+        evento = persistencia.ler_historico()[0]
+        self.assertEqual((evento["operacao"], evento["id"]), ("Create", "USR-002"))
+        self.assertFalse(autenticacao.cadastrar_usuario("PORTEIRO", "outra123", "admin")[0])
+
+    def test_alterar_a_propria_senha(self):
+        self.assertFalse(autenticacao.alterar_senha("admin", "errada", "nova_senha")[0])
+        self.assertFalse(autenticacao.alterar_senha("admin", "senha_do_admin", "123")[0])
+        self.assertTrue(autenticacao.alterar_senha("admin", "senha_do_admin", "nova_senha")[0])
+        self.assertEqual(autenticacao.verificar_login("admin", "nova_senha"), (True, "", False))
+        self.assertEqual(persistencia.ler_historico()[0]["operacao"], "Update")
+
+    def test_redefinir_senha_obriga_troca_no_proximo_login(self):
+        autenticacao.cadastrar_usuario("porteiro", "porteiro123", "admin")
+        self.assertTrue(autenticacao.redefinir_senha("porteiro", "provisoria", "admin")[0])
+        self.assertEqual(autenticacao.verificar_login("porteiro", "provisoria"),
+                         (True, "", True))
+
+    def test_troca_obrigatoria_nao_aceita_repetir_a_senha_provisoria(self):
+        """A janela de troca obrigatória (1º acesso) usa alterar_senha: repetir a senha
+        provisória (ou a padrão admin123) não pode desligar a exigência de troca."""
+        autenticacao.cadastrar_usuario("porteiro", "porteiro123", "admin")
+        autenticacao.redefinir_senha("porteiro", "provisoria", "admin")
+        self.assertFalse(autenticacao.alterar_senha("porteiro", "provisoria", "provisoria")[0])
+        self.assertEqual(autenticacao.verificar_login("porteiro", "provisoria"),
+                         (True, "", True))
+        self.assertTrue(autenticacao.alterar_senha("porteiro", "provisoria", "definitiva")[0])
+        self.assertEqual(autenticacao.verificar_login("porteiro", "definitiva"),
+                         (True, "", False))
+
+    def test_renomear(self):
+        autenticacao.cadastrar_usuario("porteiro", "porteiro123", "admin")
+        self.assertFalse(autenticacao.renomear_usuario("porteiro", "ADMIN", "admin")[0])
+        self.assertFalse(autenticacao.renomear_usuario("porteiro", "a b", "admin")[0])
+        self.assertTrue(autenticacao.renomear_usuario("porteiro", "joao.porteiro", "admin")[0])
+        self.assertEqual(autenticacao.verificar_login("joao.porteiro", "porteiro123")[0], True)
+
+    def test_excluir_com_protecoes(self):
+        self.assertFalse(autenticacao.excluir_usuario("admin", "admin")[0])    # a si mesmo
+        autenticacao.cadastrar_usuario("porteiro", "porteiro123", "admin")
+        self.assertTrue(autenticacao.excluir_usuario("porteiro", "admin")[0])
+        self.assertEqual(autenticacao.verificar_login("porteiro", "porteiro123")[0], False)
+        self.assertEqual(persistencia.ler_historico()[0]["operacao"], "Delete")
+        # o último usuário não pode ser excluído (mesmo por "outra pessoa")
+        self.assertFalse(autenticacao.excluir_usuario("admin", "ninguem")[0])
+
+
+# ======================================================================
+# MÓDULOS ADICIONAIS (encomendas, chaves, ocorrências, visitantes autorizados)
+# ======================================================================
+class TesteModulos(BaseArquivos):
+    def validar(self, modulo, **campos):
+        return modulos.validar_item(modulo, campos, agora_dt=AGORA)
+
+    def cadastrar(self, modulo, **campos):
+        dados, erro = self.validar(modulo, **campos)
+        self.assertIsNone(erro)
+        ok, item = modulos.cadastrar_item(modulo, dados)
+        self.assertTrue(ok)
+        return item
+
+    def encomenda(self, **campos):
+        base = {"destinatario": "Carla Mendes", "unidade": "Apto 101", "remetente": "Loja X",
+                "recebida_em": "29/10/2026 09:00"}
+        base.update(campos)
+        return base
+
+    def test_campos_obrigatorios_e_normalizacao(self):
+        self.assertEqual(self.validar("encomendas", **self.encomenda(unidade=""))[1][0],
+                         "unidade")
+        self.assertEqual(self.validar("ocorrencias", data_hora="29/10/2026 10:00",
+                                      tipo="Barulho")[1][0], "descricao")
+        dados, erro = self.validar("autorizados", nome="Ana Lima", cpf="11144477735",
+                                   morador="Carla Mendes", unidade="Apto 101",
+                                   valido_ate="1/12/2026")
+        self.assertIsNone(erro)
+        self.assertEqual((dados["cpf"], dados["valido_ate"]), ("111.444.777-35", "01/12/2026"))
+
+    def test_regras_semanticas(self):
+        # retirada antes do recebimento, data futura e opção fora da lista
+        self.assertEqual(self.validar("encomendas", **self.encomenda(
+            retirada_em="29/10/2026 08:00"))[1][1], "Erro semântico")
+        self.assertEqual(self.validar("encomendas", **self.encomenda(
+            recebida_em="30/10/2026 08:00"))[1][1], "Erro semântico")
+        self.assertEqual(self.validar("chaves", chave="Cozinha", retirada_por="Ana Lima",
+                                      retirada_em="29/10/2026 08:00")[1][0], "chave")
+
+    def test_crud_auditado_com_codigo_do_modulo(self):
+        item = self.cadastrar("encomendas", **self.encomenda())
+        self.assertEqual(modulos.codigo("encomendas", item["id"]), "ENC-001")
+        modulos.consultar_item("encomendas", item["id"])
+        dados = dict(item, observacoes="Caixa grande")
+        modulos.editar_item("encomendas", item["id"], dados)
+        modulos.excluir_item("encomendas", item["id"])
+        self.assertEqual(modulos.listar("encomendas"), [])
+        eventos = list(reversed(persistencia.ler_historico()))
+        self.assertEqual([e["operacao"] for e in eventos],
+                         ["Create", "Read", "Update", "Delete"])
+        self.assertTrue(all(e["id"] == "ENC-001" for e in eventos))
+        self.assertIn("Campos alterados: Observações", eventos[2]["descricao"])
+        # IDs dos módulos não interferem no próximo ID dos registros da portaria
+        self.assertEqual(persistencia.maior_id_historico(), 0)
+
+    def test_acao_de_retirada(self):
+        item = self.cadastrar("encomendas", **self.encomenda())
+        self.assertEqual(modulos.situacao("encomendas", item), "Aguardando retirada")
+        ok, item = modulos.registrar_acao("encomendas", item["id"], "Carla Mendes",
+                                          agora="29/10/2026 12:00")
+        self.assertTrue(ok)
+        self.assertEqual((item["retirada_em"], item["retirada_por"]),
+                         ("29/10/2026 12:00", "Carla Mendes"))
+        self.assertEqual(modulos.situacao("encomendas", item), "Retirada")
+        self.assertEqual(modulos.registrar_acao("encomendas", item["id"]),
+                         (False, "JA_ENCERRADO"))
+        self.assertEqual(persistencia.ler_historico()[0]["acao"], "Retirada")
+
+    def test_chave_nao_pode_ser_emprestada_duas_vezes(self):
+        chave = {"chave": "Academia", "retirada_por": "Ana Lima",
+                 "retirada_em": "29/10/2026 08:00"}
+        item = self.cadastrar("chaves", **chave)
+        self.assertEqual(self.validar("chaves", **dict(chave, retirada_por="Bia Souza"))[1][0],
+                         "chave")
+        modulos.registrar_acao("chaves", item["id"], agora="29/10/2026 09:00")
+        self.assertIsNone(self.validar("chaves", **dict(chave, retirada_por="Bia Souza"))[1])
+
+    def test_visitante_autorizado(self):
+        self.cadastrar("autorizados", nome="Ana Lima", cpf="111.444.777-35",
+                       morador="Carla Mendes", unidade="Apto 101", valido_ate="10/11/2026")
+        self.assertIsNotNone(modulos.buscar_autorizacao("111.444.777-35", "CARLA MENDES",
+                                                        HOJE))
+        self.assertIsNone(modulos.buscar_autorizacao("111.444.777-35", "Ricardo Moura", HOJE))
+        self.assertIsNone(modulos.buscar_autorizacao("529.982.247-25", "Carla Mendes", HOJE))
+        # vencida: não autoriza mais
+        self.assertIsNone(modulos.buscar_autorizacao("111.444.777-35", "Carla Mendes",
+                                                     date(2026, 11, 11)))
+
+    def test_pesquisa_e_filtro_por_situacao(self):
+        self.cadastrar("encomendas", **self.encomenda())
+        retirada = self.cadastrar("encomendas", **self.encomenda(
+            destinatario="Ricardo Moura", remetente="Correios"))
+        modulos.registrar_acao("encomendas", retirada["id"], agora="29/10/2026 12:00")
+        itens = modulos.listar("encomendas")
+        self.assertEqual(len(modulos.filtrar_itens("encomendas", itens, "correios")), 1)
+        self.assertEqual(len(modulos.filtrar_itens("encomendas", itens, "ENC-001")), 1)
+        aguardando = modulos.filtrar_itens("encomendas", itens,
+                                           situacao_escolhida="Aguardando retirada")
+        self.assertEqual([i["destinatario"] for i in aguardando], ["Carla Mendes"])
+
+    def test_prestador_de_servico_exige_empresa(self):
+        dados = dados_formulario(tipo="Prestador de serviço", motivo="Manutenção",
+                                 visitado="", empresa="")
+        self.assertEqual(validacoes.validar_dados(dados, AGORA)[1][0], "empresa")
+        dados["empresa"] = "Hidráulica Silva"
+        self.assertIsNone(validacoes.validar_dados(dados, AGORA)[1])
 
 
 if __name__ == "__main__":

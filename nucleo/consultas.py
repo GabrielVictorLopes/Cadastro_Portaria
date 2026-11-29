@@ -46,10 +46,32 @@ def registro_no_intervalo(registro, intervalo):
     return True
 
 
+def registro_no_horario(registro, hora_ini, hora_fim):
+    """
+    True se o HORÁRIO da entrada está entre hora_ini e hora_fim (qualquer dia).
+    Se o início for maior que o fim (ex.: 22:00 até 06:00), o intervalo
+    atravessa a meia-noite.
+    """
+    if hora_ini is None and hora_fim is None:
+        return True
+    data = converter_data(registro["entrada"])
+    if data is None:
+        return False
+    hora = data.time()
+    if hora_ini is not None and hora_fim is not None and hora_ini > hora_fim:
+        return hora >= hora_ini or hora <= hora_fim
+    if hora_ini is not None and hora < hora_ini:
+        return False
+    if hora_fim is not None and hora > hora_fim:
+        return False
+    return True
+
+
 def criterios_padrao():
     """Critérios que mostram todos os registros."""
     return {"texto": "", "tipo": "Todos", "situacao": "Todos", "periodo": "Todos",
-            "data_ini": None, "data_fim": None, "motivo": "Todos", "empresa": ""}
+            "data_ini": None, "data_fim": None, "motivo": "Todos", "empresa": "",
+            "hora_ini": None, "hora_fim": None, "veiculo": "Todos"}
 
 
 def filtrar_registros(lista, criterios, hoje=None):
@@ -72,7 +94,9 @@ def filtrar_registros(lista, criterios, hoje=None):
                       "".join(c for c in r["telefone"] if c.isdigit()),
                       remover_acentos(r["empresa"]), remover_acentos(r["placa"]),
                       remover_acentos(formatar_placa(r["placa"])),
-                      remover_acentos(r["visitado"]), remover_acentos(r["motivo"])]
+                      remover_acentos(r["visitado"]), remover_acentos(r["motivo"]),
+                      remover_acentos(r["cpf"]),
+                      "".join(c for c in r["cpf"] if c.isdigit())]
             if not any(texto in campo for campo in campos):
                 continue
         if criterios["tipo"] != "Todos" and r["tipo"] != criterios["tipo"]:
@@ -85,6 +109,12 @@ def filtrar_registros(lista, criterios, hoje=None):
         if empresa != "" and empresa not in remover_acentos(r["empresa"]):
             continue
         if not registro_no_intervalo(r, intervalo):
+            continue
+        if not registro_no_horario(r, criterios["hora_ini"], criterios["hora_fim"]):
+            continue
+        if criterios["veiculo"] == "Com veículo" and r["placa"] == "":
+            continue
+        if criterios["veiculo"] == "Sem veículo" and r["placa"] != "":
             continue
         resultado.append(r)
     return resultado
@@ -99,6 +129,8 @@ def chave_ordenacao(registro, coluna, agora_dt=None):
         return registro["id"]
     if coluna == "Nome":
         return remover_acentos(registro["nome"])
+    if coluna == "CPF":
+        return registro["cpf"]
     if coluna == "Tipo":
         return remover_acentos(registro["tipo"])
     if coluna == "Entrada":
@@ -124,12 +156,13 @@ def calcular_indicadores(lista, hoje=None):
     Indicadores do painel.
     - Sobre TODOS os registros: total, dentro, saíram.
     - Sobre HOJE: entradas e entregadores (pela data de entrada).
-    - Sobre quem está NO LOCAL AGORA: visitantes, funcionários, moradores.
+    - Sobre quem está DENTRO AGORA: visitantes, funcionários, prestadores,
+      moradores, entregadores e veículos (registros com placa).
     """
     hoje = hoje or date.today()
     ind = {"total": len(lista), "dentro": 0, "saiu": 0, "entradas_hoje": 0,
            "entregadores_hoje": 0, "visitantes": 0, "funcionarios": 0,
-           "moradores": 0}
+           "prestadores": 0, "moradores": 0, "entregadores": 0, "veiculos": 0}
     for r in lista:
         dentro = r["saida"] == ""
         ind["dentro" if dentro else "saiu"] += 1
@@ -139,10 +172,16 @@ def calcular_indicadores(lista, hoje=None):
             if r["tipo"] == "Entregador":
                 ind["entregadores_hoje"] += 1
         if dentro:
+            if r["placa"] != "":
+                ind["veiculos"] += 1
             if r["tipo"] == "Visitante":
                 ind["visitantes"] += 1
             elif r["tipo"] == "Funcionário":
                 ind["funcionarios"] += 1
+            elif r["tipo"] == "Prestador de serviço":
+                ind["prestadores"] += 1
             elif r["tipo"] == "Morador":
                 ind["moradores"] += 1
+            elif r["tipo"] == "Entregador":
+                ind["entregadores"] += 1
     return ind

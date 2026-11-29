@@ -12,8 +12,8 @@ from nucleo.utilitarios import converter_data, formatar_duracao
 # CÁLCULOS (situação, permanência e alerta: nunca são salvos no CSV)
 # ======================================================================
 def calcular_situacao(registro):
-    """Sem saída -> 'No local'.  Com saída -> 'Saiu'."""
-    return "No local" if registro["saida"] == "" else "Saiu"
+    """Sem saída -> 'Dentro'.  Com saída -> 'Saiu'."""
+    return "Dentro" if registro["saida"] == "" else "Saiu"
 
 
 def calcular_duracao(registro, agora_dt=None):

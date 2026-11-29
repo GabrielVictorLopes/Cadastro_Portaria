@@ -5,7 +5,8 @@ import unicodedata
 from datetime import datetime
 
 from nucleo.constantes import (
-    CHAVES_TEXTO, COLUNAS_CSV, FORMATO_DATA, FORMATO_DATA_HORA, PASTA_DADOS, TIPOS)
+    CHAVES_TEXTO, COLUNAS_CSV, FORMATO_DATA, FORMATO_DATA_HORA, FORMATO_HORA, PASTA_DADOS,
+    TIPOS)
 from nucleo.estado import registros
 
 
@@ -42,6 +43,14 @@ def converter_data_simples(texto):
     """Texto 'dd/mm/aaaa' -> date. Retorna None se for inválido."""
     try:
         return datetime.strptime(texto, FORMATO_DATA).date()
+    except (ValueError, TypeError):
+        return None
+
+
+def converter_hora(texto):
+    """Texto 'hh:mm' -> time. Retorna None se for inválido."""
+    try:
+        return datetime.strptime(texto, FORMATO_HORA).time()
     except (ValueError, TypeError):
         return None
 

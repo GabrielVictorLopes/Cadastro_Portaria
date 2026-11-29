@@ -8,7 +8,6 @@ from nucleo.constantes import PASTA_DADOS
 from nucleo.estado import T, registros
 from nucleo.utilitarios import agora_texto, buscar_registro
 from nucleo.calculos import calcular_permanencia
-from nucleo.persistencia import registrar_historico
 from nucleo.operacoes import operacao_excluir, operacao_registrar_saida
 from nucleo.consultas import filtrar_registros
 from nucleo.exportacao import (
@@ -18,7 +17,7 @@ from interface.base import ir_para_aba, mostrar_status
 from interface.formulario import (
     avisar_falha_ao_salvar, depois_de_alterar_dados, pai_mensagens)
 from interface.atualizacao import (
-    atualizar_historico, criterios_atuais, eventos_do_historico, selecionar_registro)
+    criterios_atuais, eventos_do_historico, selecionar_registro)
 
 
 # ======================================================================
@@ -95,7 +94,7 @@ def preparar_exportacao(tipo):
         return cabecalho, linhas, f"registros_filtrados_{carimbo}.csv", \
             "Registros filtrados"
     cabecalho, linhas = linhas_exportacao_historico(eventos_do_historico())
-    return cabecalho, linhas, f"historico_{carimbo}.csv", "Histórico de atividades"
+    return cabecalho, linhas, f"auditoria_{carimbo}.csv", "Auditoria (CRUD)"
 
 
 def exportar(tipo):
@@ -119,8 +118,5 @@ def exportar(tipo):
         messagebox.showerror("Erro na exportação",
                              f"Não foi possível gravar o arquivo.\n\nDetalhe: {erro}")
         return
-    registrar_historico("Exportação", "", "",
-                        f"{descricao}: {len(linhas)} linha(s) → {os.path.basename(destino)}")
-    atualizar_historico()
     mostrar_status(f"{descricao}: {len(linhas)} linha(s) exportada(s) para "
                    f"{os.path.basename(destino)}.")

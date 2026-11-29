@@ -7,6 +7,7 @@ from nucleo.constantes import COLUNAS_TABELA, FONTE
 from nucleo.estado import T, config
 from interface.base import (
     criar_botao, criar_cartao, criar_quadro, criar_rotulo, criar_texto, registrar)
+from interface.arredondado import criar_moldura
 from interface.dashboard import criar_dashboard
 from interface.formulario import duplo_clique, editar, nova_entrada
 from interface.filtros import criar_filtros
@@ -19,8 +20,7 @@ from interface.acoes import excluir, exportar, registrar_saida
 # ======================================================================
 def criar_tabela(pai):
     """Tabela de registros (ttk.Treeview) com rolagem vertical e horizontal."""
-    cartao = tk.Frame(pai, highlightthickness=1)
-    registrar(cartao, bg="card", highlightbackground="borda")
+    cartao = criar_moldura(pai, padding=6)       # folga para os cantos arredondados
     cartao.grid(row=0, column=0, sticky="nsew")
     cartao.rowconfigure(0, weight=1)
     cartao.columnconfigure(0, weight=1)
@@ -52,9 +52,10 @@ def criar_tabela(pai):
 
 
 def aplicar_colunas_visiveis():
-    """Mostra ou esconde as colunas opcionais (Motivo e Veículo)."""
+    """Mostra ou esconde as colunas opcionais (CPF, Motivo e Veículo)."""
     visiveis = [c[0] for c in COLUNAS_TABELA
-                if not (c[0] == "Motivo" and not config["mostrar_motivo"])
+                if not (c[0] == "CPF" and not config["mostrar_cpf"])
+                and not (c[0] == "Motivo" and not config["mostrar_motivo"])
                 and not (c[0] == "Veiculo" and not config["mostrar_veiculo"])]
     T.tabela.configure(displaycolumns=visiveis)
 
@@ -74,14 +75,11 @@ def criar_barra_acoes(pai):
     """Barra de ações no topo da aba: o cadastro é aberto por aqui."""
     faixa = criar_quadro(pai, "fundo")
     faixa.pack(fill="x", pady=(0, 8))
-    criar_botao(faixa, "+ Nova entrada", nova_entrada, "verde", 18).pack(side="left")
-    criar_botao(faixa, "Registrar saída", registrar_saida, "azul", 16)\
-        .pack(side="left", padx=8)
-    criar_botao(faixa, "Editar selecionado", editar, "amarelo", 18).pack(side="left")
-    criar_botao(faixa, "Excluir selecionado", excluir, "vermelho", 18)\
-        .pack(side="left", padx=8)
-    criar_botao(faixa, "Exportar filtrados", lambda: exportar("filtrados"), "cinza", 16)\
-        .pack(side="left")
+    criar_botao(faixa, "+ Registrar entrada", nova_entrada, "verde", 19).pack(side="left")
+    criar_botao(faixa, "Registrar saída", registrar_saida, "azul", 15)        .pack(side="left", padx=8)
+    criar_botao(faixa, "Editar", editar, "amarelo", 9).pack(side="left")
+    criar_botao(faixa, "Excluir", excluir, "vermelho", 9).pack(side="left", padx=8)
+    criar_botao(faixa, "Exportar", lambda: exportar("filtrados"), "cinza", 10)        .pack(side="left")
     criar_rotulo(faixa, "Ctrl+N nova • Ctrl+R saída • Ctrl+E editar • Del excluir • "
                         "Ctrl+F pesquisar", "fundo", "suave", (FONTE, 9)).pack(side="right")
 

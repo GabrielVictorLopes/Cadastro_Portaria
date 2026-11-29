@@ -1,4 +1,4 @@
-"""Aba Histórico de atividades."""
+"""Aba Histórico: auditoria das operações CRUD nos cadastros."""
 
 import tkinter as tk
 
@@ -13,7 +13,7 @@ from interface.acoes import exportar
 
 
 # ======================================================================
-# INTERFACE: ABA HISTÓRICO
+# INTERFACE: ABA HISTÓRICO (auditoria)
 # ======================================================================
 
 
@@ -25,7 +25,7 @@ def criar_aba_historico(aba):
     T.var_hist_ini = tk.StringVar()
     T.var_hist_fim = tk.StringVar()
 
-    cartao, conteudo, _ = criar_cartao(corpo, "Histórico de atividades")
+    cartao, conteudo, _ = criar_cartao(corpo, "Histórico - auditoria das operações CRUD")
     cartao.pack(fill="x", pady=(0, 8))
     linha = criar_quadro(conteudo)
     linha.pack(fill="x")
@@ -56,16 +56,19 @@ def criar_aba_historico(aba):
                            (aplicar_mascara(var, cp, MASCARA_DATA[0], MASCARA_DATA[1]),
                             atualizar_historico()))
 
-    criar_rotulo(corpo, "O histórico é um registro local: quem tem acesso à pasta do "
-                        "programa pode editar o arquivo historico.csv. Não é uma "
-                        "auditoria inviolável. Excluir um registro não apaga o seu histórico.",
+    criar_rotulo(corpo, "Só as operações CRUD nos cadastros são auditadas: Create "
+                        "(cadastro), Read (consulta de um registro), Update (edição, "
+                        "saída, retirada, devolução e resolução) e Delete (exclusão). "
+                        "Excluir um registro não apaga a sua auditoria. A auditoria fica "
+                        "no banco local (portaria.db): quem tem acesso à pasta do programa pode alterá-lo.",
                  "fundo", "suave", (FONTE, 9), wraplength=1000, justify="left")\
         .pack(side="bottom", anchor="w", pady=(6, 0))
 
     quadro, T.tabela_historico = criar_tabela_simples(
-        corpo, [("data", "Data/Hora", 140, "center"), ("acao", "Ação", 90, "center"),
+        corpo, [("data", "Data/Hora", 140, "center"),
+                ("operacao", "Operação", 80, "center"), ("acao", "Ação", 90, "center"),
                 ("id", "ID", 50, "center"), ("nome", "Nome", 180, "w"),
-                ("descricao", "Descrição", 520, "w")], 12)
+                ("descricao", "Descrição", 460, "w")], 12)
     quadro.pack(fill="both", expand=True)
     T.rotulo_hist = criar_rotulo(corpo, "", "fundo", "suave", (FONTE, 9))
     T.rotulo_hist.pack(side="bottom", anchor="e")

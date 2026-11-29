@@ -7,25 +7,29 @@ import re
 # ======================================================================
 # CONSTANTES
 # ======================================================================
-VERSAO = "3.1"
+VERSAO = "4.0"
 
 # Arquivos
 # Pasta dos arquivos de dados: dados/, na pasta do projeto (um nível acima de nucleo/)
 PASTA_PROJETO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PASTA_DADOS = os.path.join(PASTA_PROJETO, "dados")
+ARQ_BANCO = "portaria.db"       # banco SQLite: registros, auditoria e usuários
+ARQ_BANCO_ANTIGO = "usuarios.db"  # versão 3.x: só os usuários (renomeado para ARQ_BANCO)
+ARQ_CONFIG = "configuracoes.json"
+ARQ_TRAVA = "portaria.lock"     # impede duas cópias do programa abertas ao mesmo tempo
+# Arquivos CSV das versões 3.x: importados para o banco na primeira execução
 ARQ_REGISTROS = "registros.csv"
 ARQ_BACKUP = "registros_backup.csv"
 ARQ_HISTORICO = "historico.csv"
-ARQ_CONFIG = "configuracoes.json"
-ARQ_TRAVA = "portaria.lock"     # impede duas cópias do programa abertas ao mesmo tempo
 
 FORMATO_DATA_HORA = "%d/%m/%Y %H:%M"          # 06/10/2026 09:30
 FORMATO_DATA = "%d/%m/%Y"                     # 06/10/2026
+FORMATO_HORA = "%H:%M"                        # 09:30 (filtro por horário)
 FORMATO_EVENTO = "%d/%m/%Y %H:%M:%S"          # usado no histórico
 ANO_MINIMO = 2000
 
 # Listas permitidas
-TIPOS = ["Visitante", "Morador", "Entregador", "Funcionário"]
+TIPOS = ["Visitante", "Morador", "Entregador", "Funcionário", "Prestador de serviço"]
 MOTIVOS = ["Visita", "Entrega", "Serviço", "Reunião", "Manutenção",
            "Moradia", "Outro"]
 FILTRO_TIPOS = ["Todos"] + TIPOS
@@ -40,24 +44,33 @@ DDDS_VALIDOS = {
 # Um texto que começa com um destes caracteres vira fórmula ao abrir o CSV no Excel
 INICIO_FORMULA = ("=", "+", "-", "@", "\t", "\r")
 # Opções do filtro "Situação": com o alerta de tempo máximo ativo, quem está
-# no local é separado em "No prazo" e "Excedido".
-FILTRO_SITUACOES = ["Todos", "No local", "Saiu"]
-FILTRO_SITUACOES_ALERTA = ["Todos", "No local", "No prazo", "Excedido", "Saiu"]
+# dentro é separado em "No prazo" e "Excedido".
+FILTRO_SITUACOES = ["Todos", "Dentro", "Saiu"]
+FILTRO_SITUACOES_ALERTA = ["Todos", "Dentro", "No prazo", "Excedido", "Saiu"]
 FILTRO_MOTIVOS = ["Todos"] + MOTIVOS
 PERIODOS = ["Todos", "Hoje", "Ontem", "Últimos 7 dias", "Últimos 30 dias",
             "Período personalizado"]
-ACOES_HISTORICO = ["Cadastro", "Edição", "Saída", "Exclusão", "Exportação",
-                   "Configuração"]
+# Auditoria: só operações CRUD sobre os cadastros (ação -> operação CRUD)
+OPERACAO_CRUD = {"Cadastro": "Create", "Consulta": "Read", "Edição": "Update",
+                 "Saída": "Update", "Retirada": "Update", "Devolução": "Update",
+                 "Resolução": "Update", "Exclusão": "Delete"}
+ACOES_HISTORICO = list(OPERACAO_CRUD)
+FILTRO_VEICULO = ["Todos", "Com veículo", "Sem veículo"]
 
 # Campos do cadastro (chave interna -> rótulo mostrado ao usuário)
+# 'cpf' fica por último nas duas listas abaixo: várias partes da persistência
+# (migração de formatos antigos, em nucleo/persistencia.py) usam fatias
+# posicionais de CHAVES_CSV (ex.: CHAVES_CSV[:4]) que assumem a ordem das
+# colunas originais — acrescentar no fim evita quebrar essas posições.
 CHAVES_TEXTO = ["nome", "tipo", "motivo", "entrada", "saida", "telefone",
-                "empresa", "visitado", "observacoes", "placa", "modelo", "cor"]
+                "empresa", "visitado", "observacoes", "placa", "modelo", "cor",
+                "cpf"]
 ROTULOS = {
     "id": "ID", "nome": "Nome", "tipo": "Tipo de acesso", "motivo": "Motivo",
     "entrada": "Entrada", "saida": "Saída", "telefone": "Telefone",
     "empresa": "Empresa", "visitado": "Pessoa visitada",
     "observacoes": "Observações", "placa": "Placa", "modelo": "Modelo",
-    "cor": "Cor",
+    "cor": "Cor", "cpf": "CPF",
 }
 
 # Ordem das colunas no registros.csv (a situação e a permanência NÃO são salvas)
@@ -66,10 +79,99 @@ COLUNAS_CSV = [("ID", "id"), ("Nome", "nome"), ("Tipo de acesso", "tipo"),
                ("Telefone", "telefone"), ("Empresa", "empresa"),
                ("Pessoa visitada", "visitado"), ("Motivo", "motivo"),
                ("Observações", "observacoes"), ("Placa", "placa"),
-               ("Modelo", "modelo"), ("Cor", "cor")]
+               ("Modelo", "modelo"), ("Cor", "cor"), ("CPF", "cpf")]
 CABECALHO_CSV = [rotulo for rotulo, _ in COLUNAS_CSV]
 CHAVES_CSV = [chave for _, chave in COLUNAS_CSV]
-CABECALHO_HISTORICO = ["Data/Hora", "Ação", "ID", "Nome", "Descrição"]
+CABECALHO_HISTORICO = ["Data/Hora", "Operação", "Ação", "ID", "Nome", "Descrição"]
+
+# Campos obrigatórios e opcionais do cadastro de pessoas
+CAMPOS_OBRIGATORIOS = ("nome", "cpf", "telefone", "tipo", "motivo", "entrada")
+# Obrigatórios só para alguns tipos de acesso (nos outros, opcionais)
+OBRIGATORIOS_POR_TIPO = {"empresa": ("Entregador", "Funcionário", "Prestador de serviço"),
+                         "visitado": ("Visitante", "Entregador")}
+# Registro de veículo: placa opcional, mas com placa o modelo e a cor são obrigatórios
+CAMPOS_VEICULO = ("placa", "modelo", "cor")
+
+# ---------------------------------------------------------------------
+# Módulos adicionais: encomendas, chaves, ocorrências e visitantes autorizados.
+# Cada módulo é uma tabela do banco e uma aba com formulário e lista.
+# Campos: (chave, rótulo, tipo, obrigatório?, extra)
+#   tipo "nome" (só letras), "texto" (extra = tamanho máximo), "cpf",
+#   "data_hora" (dd/mm/aaaa hh:mm, não pode ser futura), "data" (dd/mm/aaaa)
+#   ou "lista" (extra = opções permitidas).
+# "inicio"/"fim": o fim não pode ser anterior ao início; preencher o fim muda
+# a situação (ex.: "Aguardando retirada" -> "Retirada").
+# "acao": (texto do botão, ação na auditoria, campo perguntado ao usuário ou None).
+# ---------------------------------------------------------------------
+CHAVES_PORTARIA = ["Salão de festas", "Academia", "Churrasqueira", "Piscina",
+                   "Quadra", "Sala de reuniões", "Casa de máquinas", "Portão de serviço"]
+TIPOS_OCORRENCIA = ["Barulho", "Dano ao patrimônio", "Acesso negado", "Vazamento",
+                    "Objeto perdido/achado", "Veículo mal estacionado", "Outro"]
+MODULOS = {
+    "encomendas": {
+        "titulo": "Encomendas", "singular": "Encomenda", "prefixo": "ENC",
+        "campos": [("destinatario", "Destinatário (morador)", "nome", True, None),
+                   ("unidade", "Unidade (apto/bloco)", "texto", True, 20),
+                   ("remetente", "Remetente / loja", "texto", True, 60),
+                   ("transportadora", "Entregue por (empresa)", "texto", False, 60),
+                   ("recebida_em", "Recebida em", "data_hora", True, None),
+                   ("retirada_em", "Retirada em", "data_hora", False, None),
+                   ("retirada_por", "Retirada por", "nome", False, None),
+                   ("observacoes", "Observações", "texto", False, 200)],
+        "inicio": "recebida_em", "fim": "retirada_em",
+        "situacoes": ("Aguardando retirada", "Retirada"),
+        "acao": ("Registrar retirada", "Retirada", "retirada_por"),
+        "colunas": ["destinatario", "unidade", "remetente", "recebida_em", "retirada_em",
+                    "retirada_por"],
+        "nome_auditoria": "destinatario",
+    },
+    "chaves": {
+        "titulo": "Chaves", "singular": "Empréstimo de chave", "prefixo": "CHV",
+        "campos": [("chave", "Chave", "lista", True, CHAVES_PORTARIA),
+                   ("retirada_por", "Retirada por", "nome", True, None),
+                   ("unidade", "Unidade (apto/bloco)", "texto", False, 20),
+                   ("retirada_em", "Retirada em", "data_hora", True, None),
+                   ("devolvida_em", "Devolvida em", "data_hora", False, None),
+                   ("observacoes", "Observações", "texto", False, 200)],
+        "inicio": "retirada_em", "fim": "devolvida_em",
+        "situacoes": ("Emprestada", "Devolvida"),
+        "acao": ("Registrar devolução", "Devolução", None),
+        # a mesma chave não pode ser emprestada de novo antes de ser devolvida
+        "unico_em_aberto": "chave",
+        "colunas": ["chave", "retirada_por", "unidade", "retirada_em", "devolvida_em"],
+        "nome_auditoria": "retirada_por",
+    },
+    "ocorrencias": {
+        "titulo": "Ocorrências", "singular": "Ocorrência", "prefixo": "OCO",
+        "campos": [("data_hora", "Data/hora da ocorrência", "data_hora", True, None),
+                   ("tipo", "Tipo de ocorrência", "lista", True, TIPOS_OCORRENCIA),
+                   ("unidade", "Unidade (apto/bloco)", "texto", False, 20),
+                   ("envolvidos", "Pessoas envolvidas", "texto", False, 100),
+                   ("descricao", "Descrição", "texto", True, 300),
+                   ("providencia", "Providência tomada", "texto", False, 200),
+                   ("resolvida_em", "Resolvida em", "data_hora", False, None)],
+        "inicio": "data_hora", "fim": "resolvida_em",
+        "situacoes": ("Aberta", "Resolvida"),
+        "acao": ("Marcar como resolvida", "Resolução", None),
+        "colunas": ["data_hora", "tipo", "unidade", "descricao", "resolvida_em"],
+        "nome_auditoria": "tipo",
+    },
+    "autorizados": {
+        "titulo": "Visitantes autorizados", "singular": "Autorização de visitante",
+        "prefixo": "AUT",
+        "campos": [("nome", "Nome do visitante", "nome", True, None),
+                   ("cpf", "CPF do visitante", "cpf", True, None),
+                   ("morador", "Morador que autoriza", "nome", True, None),
+                   ("unidade", "Unidade (apto/bloco)", "texto", True, 20),
+                   ("valido_ate", "Válida até (vazio = sem prazo)", "data", False, None),
+                   ("observacoes", "Observações", "texto", False, 200)],
+        # situação pela data de validade: "Válida" ou "Vencida"
+        "validade": "valido_ate", "situacoes": ("Válida", "Vencida"),
+        "acao": None,
+        "colunas": ["nome", "cpf", "morador", "unidade", "valido_ate"],
+        "nome_auditoria": "nome",
+    },
+}
 
 # Limites de tamanho
 MAX_NOME = 60
@@ -88,6 +190,8 @@ PADRAO_PLACA = re.compile(r"^[A-Z]{3}[0-9][A-Z0-9][0-9]{2}$")
 # Máscaras de digitação ('#' = um número; os outros símbolos são colocados sozinhos)
 MASCARA_DATA_HORA = ("##/##/#### ##:##", 12)
 MASCARA_DATA = ("##/##/####", 8)
+MASCARA_CPF = ("###.###.###-##", 11)
+MASCARA_HORA = ("##:##", 4)
 
 # Configurações padrão (salvas em configuracoes.json)
 CONFIG_PADRAO = {
@@ -95,11 +199,12 @@ CONFIG_PADRAO = {
     "tempo_max_horas": 4,
     "alerta_ativo": True,
     "mostrar_motivo": True,
-    "mostrar_veiculo": False,
+    "mostrar_veiculo": True,
+    "mostrar_cpf": False,
     "proximo_id": 1,
 }
 
-TEXTO_SITUACAO = {"No local": "● No local", "Saiu": "○ Saiu"}
+TEXTO_SITUACAO = {"Dentro": "● Dentro", "Saiu": "○ Saiu"}
 TEXTO_ALERTA = "⚠ Excedido"
 
 # Colunas da tabela principal:
@@ -107,10 +212,11 @@ TEXTO_ALERTA = "⚠ Excedido"
 COLUNAS_TABELA = [
     ("ID",          "ID",             48,  44, "center", False),
     ("Nome",        "Nome",          190, 140, "w",      True),
-    ("Tipo",        "Tipo",           95,  85, "center", False),
+    ("CPF",         "CPF",           110, 100, "center", False),
+    ("Tipo",        "Tipo",          130, 100, "center", False),
     ("Entrada",     "Entrada",       118, 112, "center", False),
     ("Saida",       "Saída",         118, 112, "center", False),
-    ("Permanencia", "Permanência",   175, 120, "w",      False),
+    ("Permanencia", "Permanência",   150, 120, "w",      False),
     ("Situacao",    "Situação",      100,  95, "center", False),
     ("Motivo",      "Motivo",         95,  80, "center", False),
     ("Veiculo",     "Veículo",        85,  75, "center", False),

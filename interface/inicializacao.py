@@ -5,8 +5,10 @@ import tkinter as tk
 import traceback
 from tkinter import messagebox
 
-from nucleo.estado import T
+from nucleo.estado import S, T
+from nucleo.autenticacao import garantir_usuario_padrao
 from nucleo.persistencia import carregar_configuracoes, carregar_registros, obter_trava
+from interface.login import mostrar_login
 from interface.janela import (
     aplicar_tema, atualizar_relogio, criar_barra_status, criar_cabecalho,
     criar_janela)
@@ -23,7 +25,7 @@ from interface.navegacao import configurar_atalhos, criar_abas
 
 
 def mostrar_avisos_carregamento(avisos):
-    """Mostra, de forma amigável, os avisos encontrados ao abrir o CSV."""
+    """Mostra, de forma amigável, os avisos encontrados ao carregar os dados."""
     detalhes = avisos[:8]
     if len(avisos) > 8:
         detalhes.append(f"... e mais {len(avisos) - 8} aviso(s).")
@@ -67,11 +69,30 @@ def avisar_ja_aberto():
     raiz.destroy()
 
 
+def avisar_erro_login(detalhe):
+    """Mostra o aviso de que o banco de usuários (login) não pôde ser acessado."""
+    raiz = tk.Tk()
+    raiz.withdraw()
+    messagebox.showerror("Cadastro de Portaria",
+                         "Não foi possível acessar o banco de usuários "
+                         "(dados/portaria.db).\n\n"
+                         f"Detalhe: {detalhe}", parent=raiz)
+    raiz.destroy()
+
+
 def iniciar():
     if not obter_trava():
         avisar_ja_aberto()
         return
     carregar_configuracoes()
+    ok, erro = garantir_usuario_padrao()
+    if not ok:
+        avisar_erro_login(erro)
+        return
+    usuario = mostrar_login()
+    if not usuario:
+        return
+    S.usuario = usuario
     criar_interface()
     T.janela.report_callback_exception = mostrar_erro_inesperado
     avisos = carregar_registros()

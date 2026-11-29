@@ -6,13 +6,15 @@ from tkinter import messagebox
 
 from nucleo.constantes import FONTE
 from nucleo.estado import S, T, config
-from nucleo.persistencia import registrar_historico, salvar_configuracoes
+from nucleo.persistencia import salvar_configuracoes
 from interface.base import (
     aplicar_opcoes, configurar_estilo, configurar_tags_tabela, configurar_tags_texto,
     cor, criar_quadro, criar_rotulo, mostrar_status, registrar)
 from interface.formulario import (
     atualizar_modo_formulario, formulario_tem_alteracoes, pai_mensagens)
 from interface.atualizacao import atualizar_tempos
+from interface.aba_modulo import configurar_tags_modulos
+from interface.login import ARQ_LOGO, carregar_imagem
 
 
 def aplicar_tema():
@@ -25,6 +27,7 @@ def aplicar_tema():
     for texto in T.textos:
         configurar_tags_texto(texto)
     configurar_tags_tabela()
+    configurar_tags_modulos()
     T.botao_tema.configure(text="Tema claro" if S.tema == "escuro" else "Tema escuro")
     atualizar_modo_formulario()        # reaplica o destaque de edição (amarelo) sobre o novo tema
 
@@ -36,8 +39,6 @@ def alternar_tema():
     aplicar_tema()
     T.var_config_tema.set(config["tema"].capitalize())
     salvar_configuracoes()
-    registrar_historico("Configuração", "", "",
-                        f"Tema alterado de {anterior} para {config['tema']}")
     mostrar_status(f"Tema {config['tema']} ativado.", "info")
 
 
@@ -65,6 +66,9 @@ def criar_cabecalho():
     interno = criar_quadro(faixa, "cabecalho")
     interno.pack(fill="x", padx=20, pady=10)
 
+    T.logo_cabecalho = carregar_imagem(T.janela, ARQ_LOGO)
+    if T.logo_cabecalho is not None:
+        criar_rotulo(interno, "", "cabecalho", image=T.logo_cabecalho)            .pack(side="left", padx=(0, 12))
     esquerda = criar_quadro(interno, "cabecalho")
     esquerda.pack(side="left")
     criar_rotulo(esquerda, "Cadastro de Portaria", "cabecalho", "branco",
@@ -76,17 +80,18 @@ def criar_cabecalho():
     direita.pack(side="right")
     linha = criar_quadro(direita, "cabecalho")
     linha.pack(anchor="e")
-    criar_rotulo(linha, "CONTROLE DE ACESSO", "cabecalho_escuro", "branco",
-                 (FONTE, 9, "bold"), padx=12, pady=4).pack(side="left")
+    # Relógio, usuário conectado e troca de tema na mesma linha
+    T.rotulo_relogio = criar_rotulo(linha, "", "cabecalho", "cabecalho_texto", (FONTE, 10))
+    T.rotulo_relogio.pack(side="left", padx=(0, 14))
+    T.rotulo_usuario = criar_rotulo(linha, f"👤  {S.usuario}", "cabecalho_escuro", "branco",
+                                    (FONTE, 9, "bold"), padx=12, pady=6)
+    T.rotulo_usuario.pack(side="left")
     T.botao_tema = tk.Button(linha, text="Tema escuro", command=alternar_tema,
                              font=(FONTE, 9, "bold"), relief="flat", bd=0,
-                             cursor="hand2", padx=10, pady=4)
+                             cursor="hand2", padx=10, pady=6)
     registrar(T.botao_tema, bg="cabecalho_escuro", fg="branco",
               activebackground="azul_h", activeforeground="branco")
     T.botao_tema.pack(side="left", padx=(8, 0))
-    T.rotulo_relogio = criar_rotulo(direita, "", "cabecalho", "cabecalho_texto",
-                                    (FONTE, 10))
-    T.rotulo_relogio.pack(anchor="e", pady=(6, 0))
 
     criar_quadro(T.janela, "azul", height=4).pack(fill="x")     # faixa de destaque
 

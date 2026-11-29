@@ -11,6 +11,8 @@ from interface.atualizacao import atualizar_historico
 from interface.tabela import criar_aba_portaria
 from interface.acoes import excluir, registrar_saida
 from interface.aba_historico import criar_aba_historico
+from interface.aba_modulo import atualizar_modulo, criar_aba_modulo
+from interface.aba_usuarios import atualizar_usuarios, criar_aba_usuarios
 from interface.aba_configuracoes import (
     criar_aba_configuracoes, criar_aba_sobre, salvar_configuracoes_da_tela)
 
@@ -18,10 +20,17 @@ from interface.aba_configuracoes import (
 # ======================================================================
 # NAVEGAÇÃO (abas)
 # ======================================================================
-ABAS = [("portaria", "  Portaria  ", criar_aba_portaria),
-        ("historico", "  Histórico  ", criar_aba_historico),
-        ("configuracoes", "  Configurações  ", criar_aba_configuracoes),
-        ("sobre", "  Sobre / Ajuda  ", criar_aba_sobre)]
+# Títulos sem espaços extras: o espaçamento vem do estilo (TNotebook.Tab), e assim as
+# nove abas cabem na largura mínima da janela (1000 px)
+ABAS = [("portaria", "Portaria", criar_aba_portaria),
+        ("encomendas", "Encomendas", lambda aba: criar_aba_modulo(aba, "encomendas")),
+        ("chaves", "Chaves", lambda aba: criar_aba_modulo(aba, "chaves")),
+        ("ocorrencias", "Ocorrências", lambda aba: criar_aba_modulo(aba, "ocorrencias")),
+        ("autorizados", "Autorizados", lambda aba: criar_aba_modulo(aba, "autorizados")),
+        ("configuracoes", "Configurações", criar_aba_configuracoes),
+        ("usuarios", "Usuários", criar_aba_usuarios),
+        ("historico", "Histórico", criar_aba_historico),
+        ("sobre", "Sobre / Ajuda", criar_aba_sobre)]
 
 
 def criar_abas():
@@ -40,6 +49,10 @@ def ao_mudar_aba():
     chave = aba_atual()
     if chave == "historico":
         atualizar_historico()
+    elif chave == "usuarios":
+        atualizar_usuarios()
+    elif chave in T.modulos:
+        atualizar_modulo(chave)          # a situação depende da data (ex.: validade)
 
 
 # ======================================================================

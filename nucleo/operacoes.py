@@ -48,6 +48,16 @@ def operacao_cadastrar(dados):
     return True, novo
 
 
+def operacao_consultar(numero_id):
+    """Abre um registro para ver/editar (o R do CRUD): só grava na auditoria."""
+    registro = buscar_registro(numero_id)
+    if registro is None:
+        return False, "Este registro não existe mais."
+    registrar_historico("Consulta", numero_id, registro["nome"],
+                        "Registro aberto para consulta/edição")
+    return True, registro
+
+
 def operacao_editar(numero_id, dados):
     """Atualiza um registro existente (o ID não muda)."""
     registro = buscar_registro(numero_id)

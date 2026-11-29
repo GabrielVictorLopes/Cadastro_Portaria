@@ -6,12 +6,13 @@ import tkinter as tk
 from nucleo.constantes import COLUNAS_TABELA
 from nucleo.estado import S, T, config, registros
 from nucleo.utilitarios import (
-    buscar_registro, converter_data_simples, formatar_id, formatar_placa)
+    buscar_registro, converter_data_simples, converter_hora, formatar_id, formatar_placa)
 from nucleo.calculos import (
     calcular_permanencia, calcular_situacao, excedeu_limite, texto_situacao)
 from nucleo.persistencia import filtrar_historico, ler_historico
 from nucleo.consultas import calcular_indicadores, chave_ordenacao, filtrar_registros
 from interface.base import escrever_texto, mostrar_status, preencher_tabela
+from interface.dashboard import texto_detalhe_dentro
 
 
 def criterios_atuais():
@@ -21,7 +22,10 @@ def criterios_atuais():
             "periodo": T.var_filtro_periodo.get(),
             "data_ini": converter_data_simples(T.var_data_ini.get()),
             "data_fim": converter_data_simples(T.var_data_fim.get()),
-            "motivo": T.var_filtro_motivo.get(), "empresa": T.var_empresa.get()}
+            "motivo": T.var_filtro_motivo.get(), "empresa": T.var_empresa.get(),
+            "hora_ini": converter_hora(T.var_hora_ini.get()),
+            "hora_fim": converter_hora(T.var_hora_fim.get()),
+            "veiculo": T.var_filtro_veiculo.get()}
 
 
 # ======================================================================
@@ -29,8 +33,8 @@ def criterios_atuais():
 # ======================================================================
 def valores_linha(r, agora_dt):
     """Valores de um registro, na ordem das colunas da tabela."""
-    return (formatar_id(r["id"]), r["nome"], r["tipo"], r["entrada"], r["saida"],
-            calcular_permanencia(r, agora_dt), texto_situacao(r, agora_dt),
+    return (formatar_id(r["id"]), r["nome"], r["cpf"], r["tipo"], r["entrada"],
+            r["saida"], calcular_permanencia(r, agora_dt), texto_situacao(r, agora_dt),
             r["motivo"], formatar_placa(r["placa"]))
 
 
@@ -98,7 +102,7 @@ def atualizar_mensagem_vazia(quantidade_visivel):
         texto = ("Nenhum registro corresponde à pesquisa ou aos filtros.\n"
                  "Use \"Limpar filtros\" para ver todos os registros.")
     else:
-        texto = "Nenhum registro cadastrado ainda.\nClique em \"+ Nova entrada\" para começar."
+        texto = "Nenhum registro cadastrado ainda.\nClique em \"+ Registrar entrada\" para começar."
     T.rotulo_vazio.configure(text=texto)
     T.rotulo_vazio.place(relx=0.5, rely=0.5, anchor="center")
 
@@ -108,6 +112,7 @@ def atualizar_indicadores():
     indicadores = calcular_indicadores(registros)
     for chave, variavel in T.var_ind.items():
         variavel.set(str(indicadores[chave]))
+    T.var_detalhe_dentro.set(texto_detalhe_dentro(indicadores))
 
 
 def atualizar_contagem(quantidade_visivel):
@@ -138,7 +143,7 @@ def atualizar_detalhes():
     if r is None:
         return
     agora_dt = datetime.now()
-    pares = [("ID", formatar_id(r["id"])), ("Nome", r["nome"]),
+    pares = [("ID", formatar_id(r["id"])), ("Nome", r["nome"]), ("CPF", r["cpf"]),
              ("Tipo de acesso", r["tipo"]), ("Entrada", r["entrada"]),
              ("Saída", r["saida"]), ("Permanência", calcular_permanencia(r, agora_dt)),
              ("Situação", calcular_situacao(r).upper()), ("Motivo", r["motivo"]),
@@ -197,10 +202,10 @@ def atualizar_historico():
     if not hasattr(T, "tabela_historico"):
         return
     eventos = eventos_do_historico()
-    preencher_tabela(T.tabela_historico, [(e["data"], e["acao"], e["id"], e["nome"],
-                                           e["descricao"]) for e in eventos])
+    preencher_tabela(T.tabela_historico, [(e["data"], e["operacao"], e["acao"], e["id"],
+                                           e["nome"], e["descricao"]) for e in eventos])
     T.rotulo_hist.configure(text=f"{len(eventos)} evento(s) exibido(s)")
     if S.falha_historico:
         S.falha_historico = False
-        mostrar_status("Atenção: a última atividade não pôde ser gravada no histórico "
-                       "(historico.csv pode estar aberto em outro programa).", "erro")
+        mostrar_status("Atenção: a última operação não pôde ser gravada na auditoria "
+                       "(o banco portaria.db pode estar bloqueado).", "erro")

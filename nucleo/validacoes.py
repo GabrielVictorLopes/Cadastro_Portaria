@@ -3,7 +3,7 @@
 from datetime import datetime
 
 from nucleo.constantes import (
-    ANO_MINIMO, CHAVES_TEXTO, DDDS_VALIDOS, FORMATO_DATA_HORA, INICIO_FORMULA,
+    ANO_MINIMO, CAMPOS_OBRIGATORIOS, CHAVES_TEXTO, DDDS_VALIDOS, OBRIGATORIOS_POR_TIPO, FORMATO_DATA_HORA, INICIO_FORMULA,
     MAX_COR, MAX_EMPRESA, MAX_MODELO, MAX_NOME, MAX_OBSERVACOES, MOTIVOS,
     PADRAO_NOME, PADRAO_PLACA, ROTULOS, TIPOS)
 from nucleo.estado import registros
@@ -13,6 +13,16 @@ from nucleo.utilitarios import converter_data, limpar_espacos
 # ======================================================================
 # VALIDAÇÕES
 # ======================================================================
+def eh_obrigatorio(campo, tipo):
+    """
+    True se o campo é obrigatório para o tipo de acesso escolhido.
+    Sempre obrigatórios: nome, CPF, telefone, tipo, motivo e entrada.
+    Empresa: obrigatória para Entregador, Funcionário e Prestador de serviço.
+    Pessoa visitada: obrigatória para Visitante e Entregador.
+    """
+    return campo in CAMPOS_OBRIGATORIOS or tipo in OBRIGATORIOS_POR_TIPO.get(campo, ())
+
+
 def validar_nome(nome, rotulo="O nome"):
     """Retorna (True, "") se o nome for válido, ou (False, mensagem)."""
     if nome == "":
@@ -85,7 +95,8 @@ def validar_datas(texto_entrada, texto_saida, agora_dt=None):
 
 
 def validar_telefone(texto):
-    """Retorna (True, telefone formatado) ou (False, mensagem). Vazio é aceito."""
+    """Retorna (True, telefone formatado) ou (False, mensagem). Vazio é aceito aqui (a
+    obrigatoriedade é conferida em validar_dados)."""
     digitos = "".join(c for c in texto if c.isdigit())
     if digitos == "":
         return True, ""
@@ -107,6 +118,41 @@ def formatar_telefone(digitos):
     return f"({digitos[:2]}) {digitos[2:7]}-{digitos[7:]}"
 
 
+def digito_verificador_cpf(digitos, quantidade):
+    """
+    Calcula um dígito verificador do CPF a partir dos N primeiros dígitos,
+    usando o peso decrescente oficial (peso inicial = quantidade + 1).
+    """
+    soma = 0
+    peso = quantidade + 1
+    for i in range(quantidade):
+        soma += int(digitos[i]) * peso
+        peso -= 1
+    resto = (soma * 10) % 11
+    return resto if resto < 10 else 0
+
+
+def formatar_cpf(digitos):
+    """'12345678901' -> '123.456.789-01'."""
+    return f"{digitos[:3]}.{digitos[3:6]}.{digitos[6:9]}-{digitos[9:]}"
+
+
+def validar_cpf(texto):
+    """Retorna (True, cpf formatado) ou (False, mensagem). Vazio é aceito aqui (a
+    obrigatoriedade é conferida em validar_dados)."""
+    digitos = "".join(c for c in texto if c.isdigit())
+    if digitos == "":
+        return True, ""
+    if len(digitos) != 11:
+        return False, "O CPF deve ter 11 dígitos."
+    if digitos == digitos[0] * 11:                 # ex.: 111.111.111-11
+        return False, "CPF inválido."
+    for quantidade in (9, 10):
+        if int(digitos[quantidade]) != digito_verificador_cpf(digitos, quantidade):
+            return False, "CPF inválido (dígito verificador não confere)."
+    return True, formatar_cpf(digitos)
+
+
 def validar_dados(dados, agora_dt=None):
     """
     Valida e normaliza os dados do formulário.
@@ -115,7 +161,15 @@ def validar_dados(dados, agora_dt=None):
     """
     d = {chave: limpar_espacos(dados.get(chave, "")) for chave in CHAVES_TEXTO}
 
-    # Nome obrigatório e válido
+    # Campos obrigatórios (na ordem em que aparecem no formulário)
+    for campo in ("nome", "cpf", "telefone", "tipo", "motivo", "empresa", "visitado",
+                  "entrada"):
+        if d[campo] == "" and eh_obrigatorio(campo, d["tipo"]):
+            complemento = f" para o tipo {d['tipo']}" if campo in OBRIGATORIOS_POR_TIPO else ""
+            return None, (campo, "Campo obrigatório",
+                          f"O campo \"{ROTULOS[campo]}\" é obrigatório{complemento}.")
+
+    # Nome válido
     ok, mensagem = validar_nome(d["nome"])
     if not ok:
         return None, ("nome", "Nome inválido", mensagem)
@@ -125,10 +179,9 @@ def validar_dados(dados, agora_dt=None):
         return None, ("tipo", "Tipo inválido",
                       "Selecione um tipo de acesso válido: " + ", ".join(TIPOS) + ".")
 
-    # Motivo é opcional, mas se vier preenchido precisa ser uma das opções
-    if d["motivo"] != "" and d["motivo"] not in MOTIVOS:
-        return None, ("motivo", "Motivo inválido",
-                      "Selecione um motivo da lista ou deixe em branco.")
+    # O motivo precisa ser uma das opções da lista
+    if d["motivo"] not in MOTIVOS:
+        return None, ("motivo", "Motivo inválido", "Selecione um motivo da lista.")
 
     # Datas: formato + regras semânticas
     ok, campo, titulo, mensagem = validar_datas(d["entrada"], d["saida"], agora_dt)
@@ -138,13 +191,19 @@ def validar_dados(dados, agora_dt=None):
     if d["saida"] != "":
         d["saida"] = converter_data(d["saida"]).strftime(FORMATO_DATA_HORA)
 
-    # Telefone (opcional)
+    # Telefone
     ok, resultado = validar_telefone(d["telefone"])
     if not ok:
         return None, ("telefone", "Telefone inválido", resultado)
     d["telefone"] = resultado
 
-    # Pessoa visitada (opcional): mesmas regras de um nome
+    # CPF
+    ok, resultado = validar_cpf(d["cpf"])
+    if not ok:
+        return None, ("cpf", "CPF inválido", resultado)
+    d["cpf"] = resultado
+
+    # Pessoa visitada: mesmas regras de um nome
     if d["visitado"] != "":
         ok, mensagem = validar_nome(d["visitado"], "O nome da pessoa visitada")
         if not ok:
@@ -156,6 +215,17 @@ def validar_dados(dados, agora_dt=None):
         return None, ("placa", "Placa inválida",
                       "Use o formato ABC1234 ou ABC1D23 (3 letras, 1 número, "
                       "1 letra ou número, 2 números).")
+
+    # Registro de veículo: com placa, modelo e cor são obrigatórios (e vice-versa)
+    if d["placa"] != "":
+        for campo in ("modelo", "cor"):
+            if d[campo] == "":
+                return None, (campo, "Campo obrigatório",
+                              f"Veículo com placa: o campo \"{ROTULOS[campo]}\" "
+                              "é obrigatório.")
+    elif d["modelo"] != "" or d["cor"] != "":
+        return None, ("placa", "Campo obrigatório",
+                      "Informe a placa do veículo (ou apague o modelo e a cor).")
 
     # Cor do veículo (opcional): só letras
     if d["cor"] != "" and not PADRAO_NOME.match(d["cor"]):
@@ -177,6 +247,27 @@ def validar_dados(dados, agora_dt=None):
                           f"{ROTULOS[campo]} não pode começar com =, +, - ou @.")
 
     return d, None
+
+
+def mesma_pessoa(registro, dados):
+    """Mesma pessoa: pelo CPF (quando os dois têm CPF) ou, senão, pelo nome."""
+    if registro["cpf"] and dados["cpf"]:
+        return registro["cpf"] == dados["cpf"]
+    return registro["nome"].casefold() == dados["nome"].casefold()
+
+
+def entrada_em_aberto(dados, ignorar_id=None):
+    """
+    Regra: ninguém pode ter uma segunda entrada sem a saída da anterior.
+    Se 'dados' é de alguém que ficará DENTRO (sem saída) e a mesma pessoa já
+    tem outro registro sem saída, retorna esse registro; senão, None.
+    """
+    if dados["saida"] != "":
+        return None
+    for r in registros:
+        if r["id"] != ignorar_id and r["saida"] == "" and mesma_pessoa(r, dados):
+            return r
+    return None
 
 
 def existe_duplicado(dados, ignorar_id=None):

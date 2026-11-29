@@ -13,6 +13,7 @@ config = dict(CONFIG_PADRAO)      # configurações carregadas do arquivo
 
 # Estado geral (em vez de várias variáveis globais soltas)
 S = SimpleNamespace(
+    usuario="",                   # usuário que entrou pelo login
     proximo_id=1,                 # só aumenta: IDs excluídos não são reaproveitados
     id_em_edicao=None,            # None = cadastrando | número = editando
     coluna_ordenada="ID",

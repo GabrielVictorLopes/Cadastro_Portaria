@@ -4,8 +4,8 @@ import csv
 import os
 
 from nucleo.constantes import (
-    ARQ_BACKUP, ARQ_CONFIG, ARQ_HISTORICO, ARQ_REGISTROS, ARQ_TRAVA,
-    CABECALHO_HISTORICO, INICIO_FORMULA, PASTA_DADOS)
+    ARQ_BACKUP, ARQ_BANCO, ARQ_BANCO_ANTIGO, ARQ_CONFIG, ARQ_HISTORICO, ARQ_REGISTROS,
+    ARQ_TRAVA, CABECALHO_HISTORICO, INICIO_FORMULA, PASTA_DADOS)
 from nucleo.utilitarios import formatar_placa
 from nucleo.calculos import calcular_permanencia, calcular_situacao, excedeu_limite
 
@@ -23,8 +23,8 @@ def proteger_excel(valor):
 
 def eh_arquivo_do_sistema(destino):
     """
-    True se o destino é um arquivo de dados do sistema (registros, backup,
-    histórico, configurações, trava, temporários ou cópia original). No
+    True se o destino é um arquivo de dados do sistema (banco, configurações,
+    trava, temporários ou arquivos da versão anterior e suas cópias). No
     Windows a comparação ignora maiúsculas/minúsculas ('REGISTROS.CSV' é o
     mesmo arquivo).
     """
@@ -32,13 +32,15 @@ def eh_arquivo_do_sistema(destino):
     if pasta != os.path.normcase(os.path.abspath(PASTA_DADOS)):
         return False
     protegidos = {os.path.normcase(n) for n in
-                  (ARQ_REGISTROS, ARQ_BACKUP, ARQ_HISTORICO, ARQ_CONFIG, ARQ_TRAVA)}
-    return (nome in protegidos or nome.endswith(".tmp")
-            or nome.startswith(os.path.normcase("registros_original_")))
+                  (ARQ_REGISTROS, ARQ_BACKUP, ARQ_HISTORICO, ARQ_CONFIG, ARQ_TRAVA, ARQ_BANCO,
+                   ARQ_BANCO_ANTIGO)}
+    return (nome in protegidos or nome.endswith((".tmp", "-journal"))
+            or nome.startswith(os.path.normcase("registros_original_"))
+            or "_importado_" in nome)
 
 
 def situacao_exportada(registro, agora_dt=None):
-    """Situação como aparece na tela, sem os símbolos: 'No local', 'Excedido' ou 'Saiu'."""
+    """Situação como aparece na tela, sem os símbolos: 'Dentro', 'Excedido' ou 'Saiu'."""
     if excedeu_limite(registro, agora_dt):
         return "Excedido"
     return calcular_situacao(registro)
@@ -64,17 +66,17 @@ def linhas_exportacao_registros(lista, agora_dt=None):
     """Cabeçalho e linhas para exportar registros (inclui situação e permanência)."""
     cabecalho = ["ID", "Nome", "Tipo de acesso", "Entrada", "Saída", "Permanência",
                  "Situação", "Motivo", "Telefone", "Empresa", "Pessoa visitada",
-                 "Placa", "Modelo", "Cor", "Observações"]
+                 "Placa", "Modelo", "Cor", "CPF", "Observações"]
     linhas = [[r["id"], r["nome"], r["tipo"], r["entrada"], r["saida"],
                calcular_permanencia(r, agora_dt), situacao_exportada(r, agora_dt),
                r["motivo"], r["telefone"], r["empresa"], r["visitado"],
-               formatar_placa(r["placa"]), r["modelo"], r["cor"],
+               formatar_placa(r["placa"]), r["modelo"], r["cor"], r["cpf"],
                r["observacoes"]] for r in lista]
     return cabecalho, linhas
 
 
 def linhas_exportacao_historico(eventos):
-    """Histórico de atividades."""
-    linhas = [[e["data"], e["acao"], e["id"], e["nome"], e["descricao"]]
+    """Auditoria das operações CRUD."""
+    linhas = [[e["data"], e["operacao"], e["acao"], e["id"], e["nome"], e["descricao"]]
               for e in eventos]
     return list(CABECALHO_HISTORICO), linhas

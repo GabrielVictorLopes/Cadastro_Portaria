@@ -3,8 +3,10 @@
 import tkinter as tk
 from tkinter import ttk
 
-from nucleo.constantes import ESTILOS_BOTAO, FONTE, PALETAS
+from nucleo.constantes import FONTE, PALETAS
 from nucleo.estado import S, T
+from interface.arredondado import (
+    aplicar_estilo_arredondado, criar_moldura, nome_botao, variante)
 
 
 # ======================================================================
@@ -43,39 +45,30 @@ def criar_rotulo(pai, texto="", fundo="card", cor_texto="texto",
 
 
 def criar_botao(pai, texto, comando, estilo="azul", largura=16):
-    """Botão colorido, sem borda, que escurece quando o mouse passa por cima."""
-    fundo, hover, cor_texto = ESTILOS_BOTAO[estilo]
-    botao = tk.Button(pai, text=texto, command=comando, width=largura,
-                      font=(FONTE, 10, "bold"), relief="flat", bd=0,
-                      cursor="hand2", pady=7)
-    registrar(botao, bg=fundo, fg=cor_texto, activebackground=hover,
-              activeforeground=cor_texto)
-    botao.bind("<Enter>", lambda e: botao.configure(bg=cor(hover)))
-    botao.bind("<Leave>", lambda e: botao.configure(bg=cor(fundo)))
-    return botao
+    """Botão colorido de cantos arredondados, que escurece quando o mouse passa por cima."""
+    return ttk.Button(pai, text=texto, command=comando, width=largura, cursor="hand2",
+                      style=nome_botao(estilo, variante(pai, PALETAS[S.tema])))
 
 
 def criar_campo_texto(pai, variavel):
-    """Campo de texto limpo, com contorno que fica azul quando recebe o foco."""
-    campo = tk.Entry(pai, textvariable=variavel, font=(FONTE, 11), relief="flat",
-                     bd=0, highlightthickness=2)
-    return registrar(campo, bg="campo", fg="texto", insertbackground="texto",
-                     highlightbackground="borda", highlightcolor="azul")
+    """Campo de texto arredondado, com contorno que fica colorido quando recebe o foco."""
+    return ttk.Entry(pai, textvariable=variavel, font=(FONTE, 11),
+                     style=f"Campo{variante(pai, PALETAS[S.tema])}.TEntry")
 
 
 def criar_lista(pai, variavel, valores, largura=None):
-    """Lista de opções (somente leitura): o usuário só escolhe, não digita."""
+    """Lista de opções arredondada (somente leitura): o usuário só escolhe, não digita."""
     return ttk.Combobox(pai, textvariable=variavel, values=valores,
-                        state="readonly", font=(FONTE, 10), width=largura)
+                        state="readonly", font=(FONTE, 10), width=largura,
+                        style=f"Lista{variante(pai, PALETAS[S.tema])}.TCombobox")
 
 
 def criar_cartao(pai, titulo):
     """
-    Cria uma 'área' com borda e título (com uma barrinha azul).
+    Cria uma 'área' de cantos arredondados, com título (e uma barrinha colorida).
     Retorna (cartão, conteúdo, rótulo do título).
     """
-    cartao = tk.Frame(pai, highlightthickness=1)
-    registrar(cartao, bg="card", highlightbackground="borda")
+    cartao = criar_moldura(pai)
     topo = criar_quadro(cartao)
     topo.pack(fill="x", padx=12, pady=(8, 0))
     criar_quadro(topo, "azul", width=4, height=14).pack(side="left", padx=(0, 8))
@@ -130,10 +123,14 @@ def configurar_estilo():
     """Define o visual dos componentes ttk (tabelas, listas, abas...)."""
     estilo = ttk.Style()
     estilo.theme_use("clam")        # tema que aceita cores personalizadas
+    aplicar_estilo_arredondado(T.janela, PALETAS[S.tema])   # botões, campos e cartões
 
+    # bordercolor/lightcolor/darkcolor: sem isso o tema clam desenha um contorno
+    # branco em volta da tabela (e da barra de rolagem), que aparece no tema escuro
     estilo.configure("Treeview", font=(FONTE, 10), rowheight=28,
                      background=cor("card"), fieldbackground=cor("card"),
-                     foreground=cor("texto"), borderwidth=0)
+                     foreground=cor("texto"), borderwidth=0, bordercolor=cor("borda"),
+                     lightcolor=cor("card"), darkcolor=cor("card"))
     estilo.configure("Treeview.Heading", font=(FONTE, 10, "bold"),
                      background=cor("cabecalho"), foreground=cor("branco"),
                      relief="flat", padding=(8, 7))
@@ -142,14 +139,19 @@ def configurar_estilo():
     estilo.map("Treeview", background=[("selected", cor("selecao"))],
                foreground=[("selected", cor("texto"))])
 
+    # Contornos das abas com as cores do tema (o padrão do clam é claro e
+    # aparecia como uma moldura branca no tema escuro)
     estilo.configure("TNotebook", background=cor("fundo"), borderwidth=0,
-                     tabmargins=(0, 0, 0, 0))
+                     tabmargins=(0, 0, 0, 0), bordercolor=cor("borda"),
+                     lightcolor=cor("fundo"), darkcolor=cor("fundo"))
     estilo.configure("TNotebook.Tab", background=cor("aba"),
                      foreground=cor("suave"), padding=(14, 8),
-                     font=(FONTE, 10, "bold"), borderwidth=0)
+                     font=(FONTE, 10, "bold"), borderwidth=0, bordercolor=cor("borda"),
+                     lightcolor=cor("aba"), darkcolor=cor("aba"))
     estilo.map("TNotebook.Tab",
                background=[("selected", cor("card"))],
-               foreground=[("selected", cor("titulo"))])
+               foreground=[("selected", cor("titulo"))],
+               lightcolor=[("selected", cor("card"))])
 
     estilo.configure("TCombobox", padding=5, fieldbackground=cor("campo"),
                      background=cor("cinza"), foreground=cor("texto"),
@@ -164,17 +166,41 @@ def configurar_estilo():
     T.janela.option_add("*TCombobox*Listbox.foreground", cor("texto"))
     T.janela.option_add("*TCombobox*Listbox.selectBackground", cor("selecao"))
     T.janela.option_add("*TCombobox*Listbox.selectForeground", cor("texto"))
+    recolorir_listas_abertas(T.janela)
 
     estilo.configure("TSpinbox", fieldbackground=cor("campo"),
                      foreground=cor("texto"), background=cor("cinza"),
-                     arrowcolor=cor("texto"), bordercolor=cor("borda"))
+                     arrowcolor=cor("texto"), bordercolor=cor("borda"),
+                     lightcolor=cor("campo"), darkcolor=cor("campo"),
+                     insertcolor=cor("texto"), selectbackground=cor("selecao"),
+                     selectforeground=cor("texto"))
+    # Caixinha de marcar com as cores do tema (no escuro ela ficava branca)
     estilo.configure("TCheckbutton", background=cor("card"),
-                     foreground=cor("texto"), font=(FONTE, 10))
-    estilo.map("TCheckbutton", background=[("active", cor("card"))])
+                     foreground=cor("texto"), font=(FONTE, 10),
+                     indicatorbackground=cor("campo"), indicatorforeground=cor("texto"),
+                     upperbordercolor=cor("suave"), lowerbordercolor=cor("suave"))
+    estilo.map("TCheckbutton", background=[("active", cor("card"))],
+               indicatorbackground=[("pressed", cor("cinza")), ("active", cor("campo"))])
     estilo.configure("TScrollbar", background=cor("borda"),
                      troughcolor=cor("fundo"), bordercolor=cor("fundo"),
-                     arrowcolor=cor("texto"), relief="flat")
+                     lightcolor=cor("borda"), darkcolor=cor("borda"),
+                     gripcount=0, arrowcolor=cor("texto"), relief="flat")
     estilo.map("TScrollbar", background=[("active", cor("suave"))])
+
+
+def recolorir_listas_abertas(widget):
+    """
+    A lista de opções de um Combobox é criada na primeira vez que é aberta e
+    guarda as cores daquele momento: ao trocar o tema, ela é recolorida aqui.
+    """
+    for filho in widget.winfo_children():
+        if isinstance(filho, ttk.Combobox) and filho.tk.call(
+                "winfo", "exists", f"{filho}.popdown"):
+            filho.tk.call(f"{filho}.popdown.f.l", "configure",
+                          "-background", cor("campo"), "-foreground", cor("texto"),
+                          "-selectbackground", cor("selecao"),
+                          "-selectforeground", cor("texto"))
+        recolorir_listas_abertas(filho)
 
 
 def configurar_tags_texto(texto):

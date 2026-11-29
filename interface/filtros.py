@@ -3,9 +3,10 @@
 import tkinter as tk
 from tkinter import messagebox
 
-from nucleo.constantes import FILTRO_MOTIVOS, FILTRO_TIPOS, MASCARA_DATA, PERIODOS
+from nucleo.constantes import (
+    FILTRO_MOTIVOS, FILTRO_TIPOS, FILTRO_VEICULO, MASCARA_DATA, MASCARA_HORA, PERIODOS)
 from nucleo.estado import S, T
-from nucleo.utilitarios import converter_data_simples
+from nucleo.utilitarios import converter_data_simples, converter_hora
 from nucleo.calculos import opcoes_filtro_situacao
 from interface.mascaras import aplicar_mascara
 from interface.base import (
@@ -26,6 +27,9 @@ def criar_filtros(pai):
     T.var_empresa = tk.StringVar()
     T.var_data_ini = tk.StringVar()
     T.var_data_fim = tk.StringVar()
+    T.var_hora_ini = tk.StringVar()
+    T.var_hora_fim = tk.StringVar()
+    T.var_filtro_veiculo = tk.StringVar(value="Todos")
     T.var_filtro_tipo = tk.StringVar(value="Todos")
     T.var_filtro_situacao = tk.StringVar(value="Todos")
     T.var_filtro_periodo = tk.StringVar(value="Todos")
@@ -59,25 +63,34 @@ def criar_filtros(pai):
     criar_botao(linha1, "Limpar filtros", limpar_filtros, "cinza", 13)\
         .grid(row=0, column=10)
 
-    # --- Filtros avançados (recolhidos) ---
+    # --- Filtros avançados (recolhidos): datas, horários, motivo, empresa e veículo ---
     T.frame_avancado = criar_quadro(conteudo)
     T.frame_avancado.pack(fill="x", pady=(8, 0))
-    T.frame_avancado.columnconfigure(7, weight=1)
-    criar_rotulo(T.frame_avancado, "De:").grid(row=0, column=0, sticky="w")
-    T.campo_data_ini = criar_campo_texto(T.frame_avancado, T.var_data_ini)
-    T.campo_data_ini.configure(width=11)
-    T.campo_data_ini.grid(row=0, column=1, ipady=3, padx=(6, 12))
-    criar_rotulo(T.frame_avancado, "Até:").grid(row=0, column=2, sticky="w")
-    T.campo_data_fim = criar_campo_texto(T.frame_avancado, T.var_data_fim)
-    T.campo_data_fim.configure(width=11)
-    T.campo_data_fim.grid(row=0, column=3, ipady=3, padx=(6, 12))
-    criar_rotulo(T.frame_avancado, "Motivo:").grid(row=0, column=4, sticky="w")
+    T.frame_avancado.columnconfigure(3, weight=1)
+
+    linha_datas = criar_quadro(T.frame_avancado)
+    linha_datas.grid(row=0, column=0, columnspan=6, sticky="w")
+    T.campo_data_ini = criar_campo_texto(linha_datas, T.var_data_ini)
+    T.campo_data_fim = criar_campo_texto(linha_datas, T.var_data_fim)
+    T.campo_hora_ini = criar_campo_texto(linha_datas, T.var_hora_ini)
+    T.campo_hora_fim = criar_campo_texto(linha_datas, T.var_hora_fim)
+    for coluna, (texto, campo, largura) in enumerate([
+            ("Data de:", T.campo_data_ini, 11), ("até:", T.campo_data_fim, 11),
+            ("Horário de entrada de:", T.campo_hora_ini, 6), ("até:", T.campo_hora_fim, 6)]):
+        criar_rotulo(linha_datas, texto).grid(row=0, column=coluna * 2, sticky="w")
+        campo.configure(width=largura)
+        campo.grid(row=0, column=coluna * 2 + 1, ipady=3, padx=(6, 12))
+
+    criar_rotulo(T.frame_avancado, "Motivo:").grid(row=1, column=0, sticky="w", pady=(8, 0))
     caixa = criar_lista(T.frame_avancado, T.var_filtro_motivo, FILTRO_MOTIVOS, 12)
-    caixa.grid(row=0, column=5, padx=(6, 12))
+    caixa.grid(row=1, column=1, padx=(6, 12), pady=(8, 0))
     caixa.bind("<<ComboboxSelected>>", lambda e: ao_filtro_mudou())
-    criar_rotulo(T.frame_avancado, "Empresa:").grid(row=0, column=6, sticky="w")
-    criar_campo_texto(T.frame_avancado, T.var_empresa)\
-        .grid(row=0, column=7, sticky="ew", ipady=3, padx=(6, 0))
+    criar_rotulo(T.frame_avancado, "Empresa:").grid(row=1, column=2, sticky="w", pady=(8, 0))
+    criar_campo_texto(T.frame_avancado, T.var_empresa)        .grid(row=1, column=3, sticky="ew", ipady=3, padx=(6, 12), pady=(8, 0))
+    criar_rotulo(T.frame_avancado, "Veículo:").grid(row=1, column=4, sticky="w", pady=(8, 0))
+    caixa = criar_lista(T.frame_avancado, T.var_filtro_veiculo, FILTRO_VEICULO, 12)
+    caixa.grid(row=1, column=5, pady=(8, 0))
+    caixa.bind("<<ComboboxSelected>>", lambda e: ao_filtro_mudou())
     T.frame_avancado.pack_forget()
     S.avancados_abertos = False
 
@@ -87,6 +100,10 @@ def criar_filtros(pai):
                             (T.var_data_fim, T.campo_data_fim)):
         variavel.trace_add("write", lambda *a, var=variavel, cp=campo:
                            ao_digitar_data_filtro(var, cp))
+    for variavel, campo in ((T.var_hora_ini, T.campo_hora_ini),
+                            (T.var_hora_fim, T.campo_hora_fim)):
+        variavel.trace_add("write", lambda *a, var=variavel, cp=campo:
+                           ao_digitar_hora_filtro(var, cp))
 
 
 def alternar_avancados(abrir=None):
@@ -128,6 +145,14 @@ def ao_digitar_data_filtro(variavel, campo):
     atualizar_tabela()
 
 
+def ao_digitar_hora_filtro(variavel, campo):
+    """Máscara hh:mm nos horários do filtro; filtra quando o horário estiver completo ou vazio."""
+    aplicar_mascara(variavel, campo, MASCARA_HORA[0], MASCARA_HORA[1])
+    texto = variavel.get()
+    if not S.suspender_filtros and (texto == "" or converter_hora(texto) is not None):
+        atualizar_tabela()
+
+
 def aplicar_filtros():
     """Botão Aplicar: confere o período personalizado e atualiza a tabela."""
     c = criterios_atuais()
@@ -141,6 +166,13 @@ def aplicar_filtros():
             messagebox.showwarning("Data inválida",
                                    f"A data {campo} do filtro é inválida (use dd/mm/aaaa).")
             return
+    for texto, campo in ((T.var_hora_ini.get(), "inicial"),
+                         (T.var_hora_fim.get(), "final")):
+        if texto != "" and converter_hora(texto) is None:
+            messagebox.showwarning("Horário inválido",
+                                   f"O horário {campo} do filtro é inválido (use hh:mm, "
+                                   "de 00:00 a 23:59).")
+            return
     atualizar_tabela()
     mostrar_status("Filtros aplicados.", "info")
 
@@ -152,6 +184,9 @@ def limpar_filtros(evento=None):
     T.var_empresa.set("")
     T.var_data_ini.set("")
     T.var_data_fim.set("")
+    T.var_hora_ini.set("")
+    T.var_hora_fim.set("")
+    T.var_filtro_veiculo.set("Todos")
     T.var_filtro_tipo.set("Todos")
     T.var_filtro_situacao.set("Todos")
     T.var_filtro_periodo.set("Todos")
