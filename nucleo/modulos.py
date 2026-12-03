@@ -15,6 +15,7 @@ from nucleo.constantes import (
     ANO_MINIMO, FORMATO_DATA, FORMATO_DATA_HORA, INICIO_FORMULA, MODULOS)
 from nucleo.banco import conectar
 from nucleo.persistencia import registrar_historico
+from nucleo.privacidade import descrever_alteracao
 from nucleo.utilitarios import (
     agora_texto, converter_data, converter_data_simples, limpar_espacos, remover_acentos)
 from nucleo.validacoes import validar_cpf, validar_nome
@@ -204,13 +205,21 @@ def consultar_item(modulo, numero_id):
     return True, item
 
 
-def editar_item(modulo, numero_id, dados):
-    """Atualiza um item existente (dados já validados)."""
+def editar_item(modulo, numero_id, dados, original=None):
+    """
+    Atualiza um item existente (dados já validados). 'original' é o item como
+    foi carregado no formulário: se ele mudou no banco depois disso (ex.: foi
+    registrada a retirada), nada é gravado, para não apagar a mudança.
+    """
     antigo = buscar_item(modulo, numero_id)
     if antigo is None:
         return False, "Este registro não existe mais."
     chaves = chaves_campos(modulo)
-    alterados = [rotulo(modulo, c) for c in chaves if antigo[c] != dados[c]]
+    if original is not None and any(original[c] != antigo[c] for c in chaves):
+        return False, ("Este registro mudou depois que foi aberto. "
+                       "Abra-o de novo para editar.")
+    alterados = [descrever_alteracao(c, rotulo(modulo, c), antigo[c], dados[c])
+                 for c in chaves if antigo[c] != dados[c]]
     try:
         conexao = conectar()
         try:
@@ -223,7 +232,7 @@ def editar_item(modulo, numero_id, dados):
     except (sqlite3.Error, OSError) as erro:
         return False, str(erro)
     item = dict(dados, id=numero_id)
-    auditar(modulo, "Edição", item, ("Campos alterados: " + ", ".join(alterados))
+    auditar(modulo, "Edição", item, ("Campos alterados: " + "; ".join(alterados))
             if alterados else "Nenhum campo foi alterado")
     return True, item
 

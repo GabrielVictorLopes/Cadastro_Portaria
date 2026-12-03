@@ -7,6 +7,7 @@ from nucleo.constantes import (
     ARQ_BACKUP, ARQ_BANCO, ARQ_BANCO_ANTIGO, ARQ_CONFIG, ARQ_HISTORICO, ARQ_REGISTROS,
     ARQ_TRAVA, CABECALHO_HISTORICO, INICIO_FORMULA, PASTA_DADOS)
 from nucleo.utilitarios import formatar_placa
+from nucleo.privacidade import mascarar_cpf, mascarar_telefone
 from nucleo.calculos import calcular_permanencia, calcular_situacao, excedeu_limite
 
 
@@ -31,11 +32,12 @@ def eh_arquivo_do_sistema(destino):
     pasta, nome = os.path.split(os.path.normcase(os.path.abspath(destino)))
     if pasta != os.path.normcase(os.path.abspath(PASTA_DADOS)):
         return False
-    protegidos = {os.path.normcase(n) for n in
+    nome = nome.casefold()      # Windows e macOS: 'REGISTROS.CSV' é o mesmo arquivo
+    protegidos = {n.casefold() for n in
                   (ARQ_REGISTROS, ARQ_BACKUP, ARQ_HISTORICO, ARQ_CONFIG, ARQ_TRAVA, ARQ_BANCO,
                    ARQ_BANCO_ANTIGO)}
     return (nome in protegidos or nome.endswith((".tmp", "-journal"))
-            or nome.startswith(os.path.normcase("registros_original_"))
+            or nome.startswith("registros_original_")
             or "_importado_" in nome)
 
 
@@ -62,21 +64,27 @@ def exportar_csv(arquivo, cabecalho, linhas):
         return False, str(erro)
 
 
-def linhas_exportacao_registros(lista, agora_dt=None):
-    """Cabeçalho e linhas para exportar registros (inclui situação e permanência)."""
+def linhas_exportacao_registros(lista, agora_dt=None, completo=False):
+    """
+    Cabeçalho e linhas para exportar registros (inclui situação e permanência).
+    CPF e telefone saem mascarados, a não ser que 'completo' seja pedido.
+    """
+    cpf = str if completo else mascarar_cpf
+    telefone = str if completo else mascarar_telefone
     cabecalho = ["ID", "Nome", "Tipo de acesso", "Entrada", "Saída", "Permanência",
                  "Situação", "Motivo", "Telefone", "Empresa", "Pessoa visitada",
                  "Placa", "Modelo", "Cor", "CPF", "Observações"]
     linhas = [[r["id"], r["nome"], r["tipo"], r["entrada"], r["saida"],
                calcular_permanencia(r, agora_dt), situacao_exportada(r, agora_dt),
-               r["motivo"], r["telefone"], r["empresa"], r["visitado"],
-               formatar_placa(r["placa"]), r["modelo"], r["cor"], r["cpf"],
+               r["motivo"], telefone(r["telefone"]), r["empresa"], r["visitado"],
+               formatar_placa(r["placa"]), r["modelo"], r["cor"], cpf(r["cpf"]),
                r["observacoes"]] for r in lista]
     return cabecalho, linhas
 
 
 def linhas_exportacao_historico(eventos):
     """Auditoria das operações CRUD."""
-    linhas = [[e["data"], e["operacao"], e["acao"], e["id"], e["nome"], e["descricao"]]
+    linhas = [[e["data"], e.get("usuario", ""), e["operacao"], e["acao"], e["id"], e["nome"],
+               e["descricao"]]
               for e in eventos]
     return list(CABECALHO_HISTORICO), linhas

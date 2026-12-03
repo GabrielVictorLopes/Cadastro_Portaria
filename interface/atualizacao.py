@@ -9,9 +9,10 @@ from nucleo.utilitarios import (
     buscar_registro, converter_data_simples, converter_hora, formatar_id, formatar_placa)
 from nucleo.calculos import (
     calcular_permanencia, calcular_situacao, excedeu_limite, texto_situacao)
-from nucleo.persistencia import filtrar_historico, ler_historico
+from nucleo.persistencia import filtrar_historico, ler_historico, registrar_historico
+from nucleo.privacidade import mascarar_cpf, mascarar_telefone
 from nucleo.consultas import calcular_indicadores, chave_ordenacao, filtrar_registros
-from interface.base import escrever_texto, mostrar_status, preencher_tabela
+from interface.base import escrever_texto, habilitar, mostrar_status, preencher_tabela
 from interface.dashboard import texto_detalhe_dentro
 
 
@@ -33,7 +34,7 @@ def criterios_atuais():
 # ======================================================================
 def valores_linha(r, agora_dt):
     """Valores de um registro, na ordem das colunas da tabela."""
-    return (formatar_id(r["id"]), r["nome"], r["cpf"], r["tipo"], r["entrada"],
+    return (formatar_id(r["id"]), r["nome"], mascarar_cpf(r["cpf"]), r["tipo"], r["entrada"],
             r["saida"], calcular_permanencia(r, agora_dt), texto_situacao(r, agora_dt),
             r["motivo"], formatar_placa(r["placa"]))
 
@@ -128,6 +129,14 @@ def atualizar_contagem(quantidade_visivel):
 def atualizar_detalhes():
     """Mostra no painel lateral os dados do registro selecionado."""
     selecionados = T.tabela.selection()
+    atualizar_botoes(selecionados)
+    # A barra de rolagem do painel só aparece quando há uma ficha para ler
+    if len(selecionados) == 1:
+        T.barra_detalhes.pack(side="right", fill="y", before=T.detalhes)
+    else:
+        T.barra_detalhes.pack_forget()
+    if len(selecionados) != 1 or int(selecionados[0]) != S.id_revelado:
+        S.id_revelado = None            # mudou a seleção: volta a esconder
     if len(selecionados) == 0:
         escrever_texto(T.detalhes, [("Nenhum registro selecionado.\n\n", "valor"),
                                     ("Clique em uma linha da tabela para ver os "
@@ -143,11 +152,13 @@ def atualizar_detalhes():
     if r is None:
         return
     agora_dt = datetime.now()
-    pares = [("ID", formatar_id(r["id"])), ("Nome", r["nome"]), ("CPF", r["cpf"]),
+    revelado = S.id_revelado == r["id"]
+    pares = [("ID", formatar_id(r["id"])), ("Nome", r["nome"]), ("CPF", r["cpf"] if revelado else mascarar_cpf(r["cpf"])),
              ("Tipo de acesso", r["tipo"]), ("Entrada", r["entrada"]),
              ("Saída", r["saida"]), ("Permanência", calcular_permanencia(r, agora_dt)),
              ("Situação", calcular_situacao(r).upper()), ("Motivo", r["motivo"]),
-             ("Telefone", r["telefone"]), ("Empresa", r["empresa"]),
+             ("Telefone", r["telefone"] if revelado else mascarar_telefone(r["telefone"])),
+             ("Empresa", r["empresa"]),
              ("Pessoa visitada", r["visitado"]), ("Placa", formatar_placa(r["placa"])),
              ("Modelo", r["modelo"]), ("Cor", r["cor"]),
              ("Observações", r["observacoes"])]
@@ -159,6 +170,39 @@ def atualizar_detalhes():
         partes.append((rotulo + ":  ", "chave"))
         partes.append(((valor or "—") + "\n", "valor"))
     escrever_texto(T.detalhes, partes)
+
+
+def atualizar_botoes(selecionados):
+    """Habilita as ações conforme a seleção e atualiza o botão de mostrar dados."""
+    if not hasattr(T, "botoes_portaria"):
+        return
+    um = buscar_registro(int(selecionados[0])) if len(selecionados) == 1 else None
+    habilitar(T.botoes_portaria["saida"], um is not None and um["saida"] == "")
+    habilitar(T.botoes_portaria["editar"], um is not None)
+    habilitar(T.botoes_portaria["excluir"], len(selecionados) > 0)
+    habilitar(T.botoes_portaria["revelar"], um is not None)
+    revelado = um is not None and S.id_revelado == um["id"]
+    T.botoes_portaria["revelar"].configure(
+        text="Ocultar CPF e telefone" if revelado else "Mostrar CPF e telefone")
+
+
+def alternar_dados_pessoais():
+    """Mostra ou esconde o CPF e o telefone completos (mostrar é auditado como Read)."""
+    selecionados = T.tabela.selection()
+    if len(selecionados) != 1:
+        return
+    numero_id = int(selecionados[0])
+    if S.id_revelado == numero_id:
+        S.id_revelado = None
+    else:
+        registro = buscar_registro(numero_id)
+        if registro is None:
+            return
+        S.id_revelado = numero_id
+        registrar_historico("Consulta", numero_id, registro["nome"],
+                            "CPF e telefone completos exibidos")
+        atualizar_historico()
+    atualizar_detalhes()
 
 
 def selecionar_registro(numero_id):
@@ -190,11 +234,12 @@ def atualizar_cabecalhos():
 
 
 def eventos_do_historico():
-    """Eventos do histórico que atendem aos filtros da aba Histórico."""
+    """Eventos do histórico que atendem aos filtros da aba Auditoria."""
     return filtrar_historico(ler_historico(), T.var_hist_texto.get(),
                             T.var_hist_acao.get(),
                             converter_data_simples(T.var_hist_ini.get()),
-                            converter_data_simples(T.var_hist_fim.get()))
+                            converter_data_simples(T.var_hist_fim.get()),
+                            T.var_hist_sistema.get())
 
 
 def atualizar_historico():
@@ -202,8 +247,9 @@ def atualizar_historico():
     if not hasattr(T, "tabela_historico"):
         return
     eventos = eventos_do_historico()
-    preencher_tabela(T.tabela_historico, [(e["data"], e["operacao"], e["acao"], e["id"],
-                                           e["nome"], e["descricao"]) for e in eventos])
+    preencher_tabela(T.tabela_historico, [(e["data"], e["usuario"], e["operacao"], e["acao"],
+                                           e["id"], e["nome"], e["descricao"])
+                                          for e in eventos])
     T.rotulo_hist.configure(text=f"{len(eventos)} evento(s) exibido(s)")
     if S.falha_historico:
         S.falha_historico = False

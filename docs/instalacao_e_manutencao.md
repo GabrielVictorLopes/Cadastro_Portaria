@@ -235,8 +235,8 @@ O projeto tem um arquivo [`.gitignore`](../.gitignore) que impede versionar
 a pasta `dados/` (dados pessoais), as pastas `__pycache__/` e os arquivos
 temporários. Assim, um `git add .` não envia mais os dados de uso real.
 
-> **Atenção:** o commit `f78d6e8`, já publicado no GitHub, ainda contém a
-> pasta `dados/` com dados reais. O `.gitignore` não altera commits antigos.
+> **Atenção:** um commit antigo, já publicado no GitHub, contém a pasta
+> `dados/` com dados reais. O `.gitignore` não altera commits antigos.
 > Para remover os dados do histórico publicado, é preciso reescrever o
 > histórico (por exemplo, com `git filter-repo --path dados --invert-paths`)
 > e enviar com `git push --force`, combinando antes com todos que usam o

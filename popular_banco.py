@@ -19,6 +19,7 @@ são inventados.
 
 import os
 import random
+import sqlite3
 import sys
 from datetime import datetime, timedelta
 
@@ -29,7 +30,7 @@ from nucleo.estado import S, config, registros
 from nucleo.banco import conectar
 from nucleo.autenticacao import _inserir_usuario, garantir_usuario_padrao
 from nucleo.calculos import calcular_permanencia
-from nucleo.modulos import chaves_campos, codigo, em_aberto, validar_item
+from nucleo.modulos import chaves_campos, codigo, em_aberto, listar, validar_item
 from nucleo.persistencia import (
     carregar_configuracoes, gravar_registros, obter_trava, salvar_configuracoes)
 from nucleo.validacoes import (
@@ -318,7 +319,7 @@ def evento(momento, acao, registro, descricao):
             registro["nome"], descricao)
 
 
-def gerar_auditoria(lista):
+def gerar_auditoria(lista, id_excluidos=None):
     """Create/Update (saída) para cada registro, e algumas consultas e edições."""
     eventos = []
     for r in lista:
@@ -337,8 +338,9 @@ def gerar_auditoria(lista):
                                   f"(permanência {calcular_permanencia(r)})"))
     # Dois cadastros feitos em duplicidade e depois excluídos (operação Delete).
     # Os IDs deles não voltam a ser usados.
-    for numero_id, original in ((len(lista) + 1, lista[len(lista) // 3]),
-                                (len(lista) + 2, lista[2 * len(lista) // 3])):
+    base = id_excluidos or len(lista) + 1
+    for numero_id, original in ((base, lista[len(lista) // 3]),
+                                (base + 1, lista[2 * len(lista) // 3])):
         r = dict(original, id=numero_id)
         entrada = datetime.strptime(r["entrada"], FORMATO_DATA_HORA)
         eventos.append(evento(entrada + timedelta(minutes=1), "Cadastro", r,
@@ -347,6 +349,72 @@ def gerar_auditoria(lista):
                               f"Registro excluído ({r['tipo']}, entrada {r['entrada']})"))
     eventos.sort(key=lambda e: datetime.strptime(e[0], FORMATO_EVENTO))
     return eventos
+
+
+def sistema_vazio():
+    """True se não há nenhum registro nem item nos módulos."""
+    return not registros and not any(listar(modulo) for modulo in MODULOS)
+
+
+def carregar_exemplos():
+    """
+    Acrescenta os dados fictícios a um sistema vazio, sem apagar a auditoria e
+    sem criar usuários. IDs já usados (itens excluídos) não voltam a ser usados.
+    Retorna (ok, erro).
+    """
+    if S.leitura_falhou or not sistema_vazio():
+        return False, "Os exemplos só podem ser carregados com o sistema vazio."
+    random.seed(2026)
+    agora = datetime.now().replace(second=0, microsecond=0)
+    lista = gerar_registros(agora)
+    primeiro = S.proximo_id
+    for numero_id, dados in enumerate(lista, start=primeiro):
+        validos, erro = validar_dados(dados, agora + timedelta(minutes=1))
+        if erro is not None:
+            return False, erro
+        validos["id"] = numero_id
+        registros.append(validos)
+    ok, erro = gravar_registros()
+    if not ok:
+        registros.clear()
+        return False, erro
+
+    itens = gerar_modulos(agora, registros)
+    try:
+        conexao = conectar()
+        try:
+            with conexao:
+                for modulo, lista_itens in itens.items():
+                    usado = conexao.execute(
+                        "SELECT seq FROM sqlite_sequence WHERE name = ?", (modulo,)).fetchone()
+                    chaves = ["id"] + chaves_campos(modulo)
+                    for numero_id, item in enumerate(lista_itens, (usado[0] if usado else 0) + 1):
+                        validos, erro = validar_item(
+                            modulo, item, agora_dt=agora + timedelta(minutes=1), itens=[])
+                        if erro is not None:
+                            raise ValueError(erro)
+                        item.update(validos, id=numero_id)
+                        conexao.execute(
+                            f"INSERT INTO {modulo} ({', '.join(chaves)}) "
+                            f"VALUES ({', '.join('?' * len(chaves))})",
+                            [item[c] for c in chaves])
+                eventos = (gerar_auditoria(registros, primeiro + len(registros))
+                           + auditoria_modulos(itens, agora))
+                conexao.executemany(
+                    "INSERT INTO auditoria (data_hora, operacao, acao, registro_id, nome, "
+                    "descricao, usuario) VALUES (?, ?, ?, ?, ?, ?, 'exemplo')",
+                    sorted(eventos, key=lambda e: datetime.strptime(e[0], FORMATO_EVENTO)))
+        finally:
+            conexao.close()
+    except (sqlite3.Error, OSError, ValueError) as erro:
+        registros.clear()
+        gravar_registros()
+        return False, str(erro)
+
+    S.proximo_id = primeiro + len(registros) + 2        # + os 2 registros excluídos
+    config["proximo_id"] = S.proximo_id
+    salvar_configuracoes()
+    return True, None
 
 
 def main():
@@ -407,6 +475,7 @@ def main():
                     f"INSERT INTO {modulo} ({', '.join(chaves)}) "
                     f"VALUES ({', '.join('?' * len(chaves))})",
                     [[item[c] for c in chaves] for item in lista_itens])
+        conexao.execute("UPDATE auditoria SET usuario = ?", (USUARIO_DEMO,))
         existe = conexao.execute("SELECT 1 FROM usuarios WHERE usuario = ?",
                                  (USUARIO_DEMO,)).fetchone()
         if existe is None:

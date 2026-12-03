@@ -10,6 +10,7 @@ from nucleo.utilitarios import agora_texto, buscar_registro
 from nucleo.calculos import calcular_permanencia
 from nucleo.operacoes import operacao_excluir, operacao_registrar_saida
 from nucleo.consultas import filtrar_registros
+from nucleo.persistencia import registrar_historico
 from nucleo.exportacao import (
     eh_arquivo_do_sistema, exportar_csv, linhas_exportacao_historico,
     linhas_exportacao_registros)
@@ -17,7 +18,7 @@ from interface.base import ir_para_aba, mostrar_status
 from interface.formulario import (
     avisar_falha_ao_salvar, depois_de_alterar_dados, pai_mensagens)
 from interface.atualizacao import (
-    criterios_atuais, eventos_do_historico, selecionar_registro)
+    atualizar_historico, criterios_atuais, eventos_do_historico, selecionar_registro)
 
 
 # ======================================================================
@@ -85,12 +86,12 @@ def excluir(evento=None):
 # ======================================================================
 # FLUXO: EXPORTAÇÃO
 # ======================================================================
-def preparar_exportacao(tipo):
+def preparar_exportacao(tipo, completo=False):
     """Retorna (cabeçalho, linhas, nome sugerido, descrição) da exportação pedida."""
     carimbo = datetime.now().strftime("%Y%m%d_%H%M")
     if tipo == "filtrados":
         lista = filtrar_registros(registros, criterios_atuais())
-        cabecalho, linhas = linhas_exportacao_registros(lista)
+        cabecalho, linhas = linhas_exportacao_registros(lista, completo=completo)
         return cabecalho, linhas, f"registros_filtrados_{carimbo}.csv", \
             "Registros filtrados"
     cabecalho, linhas = linhas_exportacao_historico(eventos_do_historico())
@@ -99,7 +100,17 @@ def preparar_exportacao(tipo):
 
 def exportar(tipo):
     """Pede o local do arquivo e exporta. Não modifica o arquivo principal."""
-    cabecalho, linhas, sugestao, descricao = preparar_exportacao(tipo)
+    completo = False
+    if tipo == "filtrados":
+        resposta = messagebox.askyesnocancel(
+            "Exportar",
+            "Incluir CPF e telefone COMPLETOS no arquivo?\n\n"
+            "Sim: dados completos.\nNão: dados mascarados (recomendado).",
+            default=messagebox.NO)
+        if resposta is None:
+            return
+        completo = resposta
+    cabecalho, linhas, sugestao, descricao = preparar_exportacao(tipo, completo)
     if not linhas:
         messagebox.showinfo("Exportar", f"{descricao}: não há dados para exportar.")
         return
@@ -118,5 +129,11 @@ def exportar(tipo):
         messagebox.showerror("Erro na exportação",
                              f"Não foi possível gravar o arquivo.\n\nDetalhe: {erro}")
         return
+    detalhe = ""
+    if tipo == "filtrados":
+        detalhe = " com CPF e telefone completos" if completo else " com dados mascarados"
+    registrar_historico("Exportação", "", descricao,
+                        f"{len(linhas)} linha(s){detalhe} → {os.path.basename(destino)}")
+    atualizar_historico()
     mostrar_status(f"{descricao}: {len(linhas)} linha(s) exportada(s) para "
                    f"{os.path.basename(destino)}.")

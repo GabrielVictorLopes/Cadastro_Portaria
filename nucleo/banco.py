@@ -30,7 +30,8 @@ ESQUEMA = (
     "   acao TEXT NOT NULL,"             # Cadastro, Consulta, Edição, Saída, Exclusão
     "   registro_id TEXT NOT NULL DEFAULT '',"
     "   nome TEXT NOT NULL DEFAULT '',"
-    "   descricao TEXT NOT NULL DEFAULT '');"
+    "   descricao TEXT NOT NULL DEFAULT '',"
+    "   usuario TEXT NOT NULL DEFAULT '');"      # quem fez a ação
     "CREATE TABLE IF NOT EXISTS usuarios ("
     "   id INTEGER PRIMARY KEY AUTOINCREMENT,"
     "   usuario TEXT UNIQUE NOT NULL,"
@@ -61,6 +62,12 @@ def conectar():
     conexao = sqlite3.connect(arquivo)
     try:
         conexao.executescript(ESQUEMA)
+        # Bancos da versão 4.0 não têm a coluna do usuário na auditoria
+        colunas = [c[1] for c in conexao.execute("PRAGMA table_info(auditoria)")]
+        if "usuario" not in colunas:
+            with conexao:
+                conexao.execute("ALTER TABLE auditoria "
+                                "ADD COLUMN usuario TEXT NOT NULL DEFAULT ''")
     except sqlite3.Error:
         conexao.close()
         raise

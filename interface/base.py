@@ -5,6 +5,7 @@ from tkinter import ttk
 
 from nucleo.constantes import FONTE, PALETAS
 from nucleo.estado import S, T
+from nucleo.consultas import chave_texto
 from interface.arredondado import (
     aplicar_estilo_arredondado, criar_moldura, nome_botao, variante)
 
@@ -79,6 +80,20 @@ def criar_cartao(pai, titulo):
     return cartao, conteudo, rotulo
 
 
+def rolagem_automatica(barra):
+    """
+    Comando de rolagem que esconde a barra (posicionada com grid) quando todo
+    o conteúdo já cabe na tela.
+    """
+    def ajustar(inicio, fim):
+        if float(inicio) <= 0 and float(fim) >= 1:
+            barra.grid_remove()
+        else:
+            barra.grid()
+        barra.set(inicio, fim)
+    return ajustar
+
+
 def criar_tabela_simples(pai, colunas, altura=6):
     """
     Tabela de leitura com barra de rolagem.
@@ -88,14 +103,46 @@ def criar_tabela_simples(pai, colunas, altura=6):
     quadro = criar_quadro(pai)
     arvore = ttk.Treeview(quadro, columns=[c[0] for c in colunas],
                           show="headings", height=altura)
+    arvore.ordem = None                 # (coluna, decrescente) escolhida com um clique
+    arvore.titulos = {c[0]: c[1] for c in colunas}
     for ident, titulo, largura, ancora in colunas:
-        arvore.heading(ident, text=titulo)
+        arvore.heading(ident, text=titulo,
+                       command=lambda c=ident: ordenar_tabela(arvore, c))
         arvore.column(ident, width=largura, minwidth=40, anchor=ancora, stretch=True)
     barra = ttk.Scrollbar(quadro, orient="vertical", command=arvore.yview)
     arvore.configure(yscrollcommand=barra.set)
     arvore.pack(side="left", fill="both", expand=True)
     barra.pack(side="right", fill="y")
     return quadro, arvore
+
+
+def ordenar_tabela(tabela, coluna):
+    """Clique no cabeçalho: ordena pela coluna; clicar de novo inverte."""
+    anterior = tabela.ordem
+    tabela.ordem = (coluna, bool(anterior and anterior[0] == coluna and not anterior[1]))
+    for ident, titulo in tabela.titulos.items():
+        seta = ""
+        if ident == coluna:
+            seta = " ▼" if tabela.ordem[1] else " ▲"
+        tabela.heading(ident, text=titulo + seta)
+    reordenar(tabela)
+
+
+def reordenar(tabela):
+    """Reaplica a ordem escolhida (depois de recarregar as linhas)."""
+    if not getattr(tabela, "ordem", None):
+        return
+    coluna, decrescente = tabela.ordem
+    itens = sorted(tabela.get_children(),
+                   key=lambda i: chave_texto(str(tabela.set(i, coluna))),
+                   reverse=decrescente)
+    for posicao, item in enumerate(itens):
+        tabela.move(item, "", posicao)
+
+
+def habilitar(botao, ativo):
+    """Liga ou desliga um botão."""
+    botao.state(["!disabled"] if ativo else ["disabled"])
 
 
 def criar_texto(pai, altura=8, largura=30):
@@ -245,6 +292,7 @@ def preencher_tabela(tabela, linhas):
         tabela.delete(item)
     for linha in linhas:
         tabela.insert("", tk.END, values=linha)
+    reordenar(tabela)
 
 
 def aba_atual():

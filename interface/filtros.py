@@ -41,6 +41,7 @@ def criar_filtros(pai):
     criar_rotulo(linha1, "Pesquisar:").grid(row=0, column=0, sticky="w")
     T.campo_pesquisa = criar_campo_texto(linha1, T.var_pesquisa)
     T.campo_pesquisa.grid(row=0, column=1, sticky="ew", ipady=4, padx=(8, 12))
+    T.campo_pesquisa.bind("<Escape>", lambda e: T.var_pesquisa.set(""))
 
     def lista(coluna, texto, variavel, valores, largura, ao_selecionar=ao_filtro_mudou):
         criar_rotulo(linha1, texto).grid(row=0, column=coluna, sticky="w")

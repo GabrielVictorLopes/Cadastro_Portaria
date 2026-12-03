@@ -58,7 +58,7 @@ def criar_aba_usuarios(aba):
     criar_rotulo(conteudo, "Redefinir senha cria uma senha provisória: no próximo login a "
                            "pessoa é obrigada a trocá-la. Ninguém exclui o próprio usuário, "
                            "e o último usuário não pode ser excluído. Todas as alterações "
-                           "ficam na aba Histórico.", "card", "suave", (FONTE, 9),
+                           "ficam na aba Auditoria.", "card", "suave", (FONTE, 9),
                  wraplength=1000, justify="left").pack(anchor="w", pady=(6, 0))
     atualizar_usuarios()
 

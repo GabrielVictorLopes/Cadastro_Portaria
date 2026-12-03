@@ -2,6 +2,7 @@
 
 from datetime import date, datetime, timedelta
 
+from nucleo.constantes import FORMATO_DATA, FORMATO_DATA_HORA, FORMATO_EVENTO
 from nucleo.utilitarios import (
     converter_data, formatar_id, formatar_placa, remover_acentos)
 from nucleo.calculos import calcular_duracao, calcular_situacao, situacao_confere
@@ -146,6 +147,16 @@ def chave_ordenacao(registro, coluna, agora_dt=None):
     if coluna == "Motivo":
         return remover_acentos(registro["motivo"])
     return registro["placa"]                      # coluna Veículo
+
+
+def chave_texto(texto):
+    """Chave para ordenar o texto de uma célula: datas pelo calendário, o resto sem acentos."""
+    for formato in (FORMATO_EVENTO, FORMATO_DATA_HORA, FORMATO_DATA):
+        try:
+            return (0, datetime.strptime(texto, formato).isoformat())
+        except ValueError:
+            pass
+    return (1, remover_acentos(texto))
 
 
 # ======================================================================

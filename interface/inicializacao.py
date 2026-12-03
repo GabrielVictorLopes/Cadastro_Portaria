@@ -5,9 +5,13 @@ import tkinter as tk
 import traceback
 from tkinter import messagebox
 
-from nucleo.estado import S, T
+from nucleo.estado import S, T, config
 from nucleo.autenticacao import garantir_usuario_padrao
-from nucleo.persistencia import carregar_configuracoes, carregar_registros, obter_trava
+from nucleo.persistencia import (
+    carregar_configuracoes, carregar_registros, obter_trava, salvar_configuracoes)
+from popular_banco import carregar_exemplos, sistema_vazio
+from interface.aba_modulo import atualizar_modulo
+from interface.dashboard import atualizar_pendencias
 from interface.login import mostrar_login
 from interface.janela import (
     aplicar_tema, atualizar_relogio, criar_barra_status, criar_cabecalho,
@@ -80,6 +84,35 @@ def avisar_erro_login(detalhe):
     raiz.destroy()
 
 
+def oferecer_exemplos():
+    """
+    Com o sistema vazio, pergunta (uma única vez) se deve cadastrar dados
+    fictícios para demonstração.
+    """
+    if config["exemplos_perguntado"] or S.leitura_falhou or not sistema_vazio():
+        return
+    resposta = messagebox.askyesno(
+        "Dados de exemplo",
+        "O sistema está vazio.\n\nDeseja cadastrar dados de exemplo (fictícios) em "
+        "Portaria, Encomendas, Chaves, Ocorrências e Autorizados?",
+        parent=T.janela)
+    config["exemplos_perguntado"] = True
+    salvar_configuracoes()
+    if not resposta:
+        return
+    ok, erro = carregar_exemplos()
+    if not ok:
+        messagebox.showerror("Dados de exemplo",
+                             f"Não foi possível carregar os exemplos.\n\nDetalhe: {erro}",
+                             parent=T.janela)
+        return
+    atualizar_tabela()
+    atualizar_historico()
+    for modulo in T.modulos:
+        atualizar_modulo(modulo)
+    atualizar_pendencias()
+
+
 def iniciar():
     if not obter_trava():
         avisar_ja_aberto()
@@ -104,4 +137,6 @@ def iniciar():
     atualizar_relogio()
     if avisos:
         mostrar_avisos_carregamento(avisos)
+    else:
+        oferecer_exemplos()
     T.janela.mainloop()

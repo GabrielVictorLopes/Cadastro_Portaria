@@ -89,6 +89,7 @@ Rodar de novo no dia da apresentação deixa as datas atualizadas.
   Com o alerta ativo, o filtro de situação ganha as opções **No prazo** e
   **Excedido**.
 - **Painel de indicadores:**
+  - cartões de encomendas, chaves e ocorrências em aberto (clique para abrir);
   - total de registros, quantos estão no local e quantos saíram;
   - entradas e entregadores de hoje;
   - quem está no local agora, separado por tipo, e quantos veículos.
@@ -108,8 +109,11 @@ Rodar de novo no dia da apresentação deixa as datas atualizadas.
     sistema confere pelo CPF se ele está autorizado pelo morador visitado:
     se estiver, mostra quem autorizou; se não, pede para confirmar com o
     morador antes de registrar. Situação: Válida / Vencida.
-- **Auditoria (aba Histórico):** registra **apenas operações CRUD** nos
-  cadastros, com a operação e a ação:
+- **Dados pessoais mascarados:** CPF e telefone aparecem mascarados no
+  painel, o CPF nas listas, e ambos na exportação (há opção de exportar
+  completo). No painel, o botão "Mostrar CPF e telefone" exibe e audita.
+- **Auditoria (aba Auditoria):** registra o usuário, as operações CRUD, os
+  acessos, as exportações e as configurações salvas. Operações CRUD:
 
   | Operação | Ação                                         |
   |----------|----------------------------------------------|
@@ -119,13 +123,16 @@ Rodar de novo no dia da apresentação deixa as datas atualizadas.
   | Delete   | Exclusão                                         |
 
   Os itens dos módulos aparecem com um código (ex.: `ENC-003`, `CHV-001`,
-  `OCO-002`, `AUT-004`). Exportações e mudanças de configuração não são
-  auditadas.
+  `OCO-002`, `AUT-004`). Acessos (Login e Login recusado), exportações
+  e configurações salvas também são auditados. A aba mostra por padrão só o
+  movimento da portaria; os demais eventos aparecem ao marcar a opção
+  "Mostrar também eventos do sistema".
 - **Exportação em CSV** (abre no Excel) dos registros filtrados ou da
   auditoria. Para exportar tudo, basta limpar os filtros antes.
 - **Tema claro e escuro**, e escolha das colunas exibidas na tabela.
 - **Abas:** Portaria, Encomendas, Chaves, Ocorrências, Autorizados,
-  Configurações, Usuários, Histórico e Sobre/Ajuda.
+  Configurações, Usuários, Auditoria. Na primeira abertura com o sistema vazio, ele oferece
+  cadastrar dados de exemplo.
 
 ### Campos obrigatórios e opcionais
 
@@ -198,6 +205,7 @@ Portaria/
 │   ├── estado.py             Estado compartilhado (registros, config, widgets)
 │   ├── utilitarios.py        Datas, textos, IDs, caminhos dos arquivos
 │   ├── calculos.py           Situação, permanência e alerta
+│   ├── privacidade.py        Máscara de CPF e telefone
 │   ├── banco.py              Banco SQLite3: conexão e criação das tabelas
 │   ├── persistencia.py       Registros e auditoria no banco, configurações (JSON)
 │   ├── autenticacao.py       Login: usuários no banco, senha com hash
@@ -220,8 +228,8 @@ Portaria/
 │   ├── acoes.py              Registrar saída, excluir, exportar
 │   ├── aba_modulo.py         Abas dos módulos adicionais (montadas pela mesma função)
 │   ├── aba_usuarios.py       Aba Usuários (gerenciar quem acessa o sistema)
-│   ├── aba_historico.py      Aba Histórico (auditoria)
-│   ├── aba_configuracoes.py  Abas Configurações e Sobre/Ajuda
+│   ├── aba_historico.py      Aba Auditoria
+│   ├── aba_configuracoes.py  Aba Configurações
 │   ├── navegacao.py          Criação das abas e atalhos de teclado
 │   └── inicializacao.py      Login, montagem da interface e início do programa
 ├── testes/                   Testes automatizados do núcleo

@@ -27,6 +27,8 @@ S = SimpleNamespace(
     ticks=0,
     dia_tabela=None,              # dia em que a tabela foi filtrada ("Hoje" muda à meia-noite)
     falha_historico=False,        # alguma linha do histórico não pôde ser gravada (avisar)
+    id_revelado=None,             # registro com CPF/telefone completos no painel
+    leitura_falhou=False,         # registros não lidos: gravar apagaria o banco
     trava=None,                   # arquivo de trava aberto enquanto o programa roda
 )
 

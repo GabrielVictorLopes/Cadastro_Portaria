@@ -346,24 +346,21 @@ ao `registros.csv`:
 
 ## 10. Histórico de atividades
 
-| Ação | Quando é registrada | Descrição gerada |
-|------|---------------------|------------------|
-| Cadastro | Após cadastrar | `Entrada registrada (Tipo) em dd/mm/aaaa hh:mm` |
-| Edição | Após salvar uma edição | `Campos alterados: ...` ou `Nenhum campo foi alterado` |
-| Saída | Após registrar saída pelo botão | `Saída registrada em ... (permanência HHh MMmin)` |
-| Exclusão | Para cada registro excluído | `Registro excluído (Tipo, entrada ...)` |
-| Exportação | Após exportar | `Descrição: N linha(s) → arquivo.csv` |
-| Configuração | Ao salvar configurações com alguma mudança, ou ao trocar o tema pelo cabeçalho | Lista das mudanças, como `tempo_max_horas: 4 → 6` |
+| Ação | Quando é registrada |
+|------|---------------------|
+| Cadastro, Edição, Saída, Retirada, Devolução, Resolução, Exclusão | Após gravar. A edição mostra o valor anterior e o novo (CPF e telefone mascarados). |
+| Consulta | Ao abrir um registro para editar ou mostrar o CPF e telefone completos. |
+| Login, Login recusado | Na tela de login. Nomes de usuário inexistentes não são gravados. |
+| Exportação | Após exportar, informando se os dados saíram completos. |
+| Configuração | Ao salvar a aba Configurações com alguma mudança. |
 
-- Os eventos são apenas acrescentados ao arquivo; nenhum evento é removido
-  pelo sistema, nem quando o registro é excluído.
-- A data/hora do evento tem precisão de segundos.
-- Uma saída informada pela **edição** gera um evento "Edição" (com "Saída"
-  entre os campos alterados), não um evento "Saída".
-- Filtros da aba: texto (em nome, descrição, ID e ação), ação e intervalo de
-  datas do evento (inclusivo).
+- Cada evento guarda o usuário que fez a ação (vazio em eventos anteriores à 4.1).
+- O sistema não remove eventos, nem quando o registro é excluído.
 
 ## 11. Exportação
+
+Desde a versão 4.1, CPF e telefone são exportados mascarados, a não ser que o
+usuário escolha incluir os dados completos.
 
 | Regra | Descrição |
 |-------|-----------|

@@ -7,7 +7,7 @@ from tkinter import messagebox, ttk
 from nucleo.constantes import FONTE, PALETAS
 from nucleo.estado import config
 from nucleo.autenticacao import (
-    SENHA_MINIMA, alterar_senha, criar_usuario, verificar_login)
+    SENHA_MINIMA, alterar_senha, autenticar, criar_usuario)
 from interface.arredondado import aplicar_estilo_arredondado, nome_botao
 
 PASTA_IMAGENS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "imagens")
@@ -355,7 +355,7 @@ def mostrar_login():
             messagebox.showwarning("Campos obrigatórios", "Informe usuário e senha.",
                                    parent=janela)
             return
-        ok, erro, deve_trocar_senha = verificar_login(usuario, senha)
+        ok, erro, deve_trocar_senha, usuario = autenticar(usuario, senha)
         if erro:
             messagebox.showerror(
                 "Erro ao acessar o banco de usuários",

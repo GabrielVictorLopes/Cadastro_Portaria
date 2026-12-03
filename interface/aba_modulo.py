@@ -13,13 +13,15 @@ from nucleo.constantes import (
 from nucleo.estado import T
 from nucleo.utilitarios import agora_texto
 from nucleo.modulos import (
-    cadastrar_item, codigo, consultar_item, editar_item, excluir_item, filtrar_itens,
-    listar, registrar_acao, situacao, validar_item)
+    cadastrar_item, codigo, consultar_item, editar_item, em_aberto, excluir_item,
+    filtrar_itens, listar, registrar_acao, situacao, validar_item)
 from interface.mascaras import aplicar_mascara
 from interface.base import (
     cor, criar_botao, criar_campo_texto, criar_cartao, criar_lista, criar_quadro,
-    criar_rotulo, criar_tabela_simples, mostrar_status)
+    criar_rotulo, criar_tabela_simples, habilitar, mostrar_status, reordenar)
 from interface.atualizacao import atualizar_historico
+from interface.dashboard import atualizar_pendencias
+from nucleo.privacidade import mascarar_cpf
 
 MASCARAS = {"data_hora": MASCARA_DATA_HORA, "data": MASCARA_DATA, "cpf": MASCARA_CPF}
 LARGURAS = {"data_hora": 125, "data": 95, "cpf": 115, "nome": 170, "lista": 130}
@@ -30,7 +32,8 @@ LARGURAS = {"data_hora": 125, "data": 95, "cpf": 115, "nome": 170, "lista": 130}
 # ======================================================================
 def criar_aba_modulo(aba, modulo):
     descricao = MODULOS[modulo]
-    m = SimpleNamespace(modulo=modulo, vars={}, campos={}, id_edicao=None, itens=[])
+    m = SimpleNamespace(modulo=modulo, vars={}, campos={}, id_edicao=None, original=None,
+                        itens=[], botoes={})
     if not hasattr(T, "modulos"):
         T.modulos = {}
     T.modulos[modulo] = m
@@ -91,13 +94,16 @@ def criar_aba_modulo(aba, modulo):
     lista = criar_lista(acoes, m.var_situacao, ["Todos"] + list(descricao["situacoes"]), 19)
     lista.pack(side="left", padx=(6, 12))
     lista.bind("<<ComboboxSelected>>", lambda e: atualizar_modulo(modulo))
-    criar_botao(acoes, "Editar selecionado", lambda: editar(modulo), "amarelo", 17)\
-        .pack(side="left")
+    m.botoes["editar"] = criar_botao(acoes, "Editar selecionado",
+                                     lambda: editar(modulo), "amarelo", 17)
+    m.botoes["editar"].pack(side="left")
     if descricao["acao"]:
-        criar_botao(acoes, descricao["acao"][0], lambda: executar_acao(modulo), "azul",
-                    20).pack(side="left", padx=(8, 0))
-    criar_botao(acoes, "Excluir selecionado", lambda: excluir(modulo), "vermelho", 17)\
-        .pack(side="left", padx=(8, 0))
+        m.botoes["acao"] = criar_botao(acoes, descricao["acao"][0],
+                                       lambda: executar_acao(modulo), "azul", 20)
+        m.botoes["acao"].pack(side="left", padx=(8, 0))
+    m.botoes["excluir"] = criar_botao(acoes, "Excluir selecionado",
+                                      lambda: excluir(modulo), "vermelho", 17)
+    m.botoes["excluir"].pack(side="left", padx=(8, 0))
     m.var_pesquisa.trace_add("write", lambda *a: atualizar_modulo(modulo))
 
     tipos = {c[0]: (c[1], c[2], c[4]) for c in descricao["campos"]}
@@ -113,6 +119,7 @@ def criar_aba_modulo(aba, modulo):
     quadro, m.tabela = criar_tabela_simples(conteudo, colunas, 10)
     quadro.pack(fill="both", expand=True)
     m.tabela.bind("<Double-1>", lambda e: editar(modulo))
+    m.tabela.bind("<<TreeviewSelect>>", lambda e: atualizar_botoes_modulo(modulo))
     m.rotulo_total = criar_rotulo(conteudo, "", "card", "suave", (FONTE, 9))
     m.rotulo_total.pack(anchor="e", pady=(4, 0))
 
@@ -154,12 +161,31 @@ def atualizar_modulo(modulo):
             tag = "encerrado" if texto_situacao == descricao["situacoes"][1] else ""
         m.tabela.insert("", tk.END, iid=str(item["id"]), tags=(tag,),
                         values=[codigo(modulo, item["id"])]
-                        + [item[c] for c in descricao["colunas"]] + [texto_situacao])
+                        + [mascarar_cpf(item[c]) if c == "cpf" else item[c]
+                           for c in descricao["colunas"]] + [texto_situacao])
     # Mantém selecionado o item que continua na lista (ex.: depois de "Registrar retirada")
     for item_tabela in selecionados:
         if m.tabela.exists(item_tabela):
             m.tabela.selection_add(item_tabela)
-    m.rotulo_total.configure(text=f"Exibindo {len(visiveis)} de {len(m.itens)}")
+    reordenar(m.tabela)
+    texto = f"Exibindo {len(visiveis)} de {len(m.itens)}"
+    if "validade" not in descricao:
+        abertos = sum(1 for item in m.itens if em_aberto(modulo, item))
+        texto += f"   •   {descricao['situacoes'][0]}: {abertos}"
+    m.rotulo_total.configure(text=texto)
+    atualizar_botoes_modulo(modulo)
+    atualizar_pendencias()
+
+
+def atualizar_botoes_modulo(modulo):
+    """Só habilita os botões que fazem sentido para o item selecionado."""
+    m = T.modulos[modulo]
+    selecao = m.tabela.selection()
+    item = next((i for i in m.itens if selecao and i["id"] == int(selecao[0])), None)
+    habilitar(m.botoes["editar"], item is not None)
+    habilitar(m.botoes["excluir"], item is not None)
+    if "acao" in m.botoes:
+        habilitar(m.botoes["acao"], item is not None and em_aberto(modulo, item))
 
 
 def item_selecionado(modulo, acao):
@@ -178,7 +204,7 @@ def limpar(modulo):
     """Formulário vazio, em modo de cadastro (início = agora)."""
     m = T.modulos[modulo]
     descricao = MODULOS[modulo]
-    m.id_edicao = None
+    m.id_edicao, m.original = None, None
     for variavel in m.vars.values():
         variavel.set("")
     if "inicio" in descricao:
@@ -201,7 +227,7 @@ def editar(modulo):
     m = T.modulos[modulo]
     for chave, variavel in m.vars.items():
         variavel.set(item[chave])
-    m.id_edicao = numero_id
+    m.id_edicao, m.original = numero_id, dict(item)
     m.titulo.configure(text=f"Editando {codigo(modulo, numero_id)}", fg=cor("amarelo_h"))
     m.botao_salvar.configure(text="Salvar alterações")
     atualizar_historico()
@@ -223,7 +249,7 @@ def salvar(modulo):
     if m.id_edicao is None:
         ok, resultado = cadastrar_item(modulo, dados)
     else:
-        ok, resultado = editar_item(modulo, m.id_edicao, dados)
+        ok, resultado = editar_item(modulo, m.id_edicao, dados, m.original)
     if not ok:
         messagebox.showerror("Erro ao salvar",
                              "Não foi possível salvar no banco de dados (portaria.db).\n"
@@ -271,10 +297,25 @@ def executar_acao(modulo):
         messagebox.showerror(texto_botao, resultado)
         atualizar_modulo(modulo)
         return
+    sincronizar_formulario(modulo, resultado)
     atualizar_modulo(modulo)
     atualizar_historico()
     mostrar_status(f"{codigo(modulo, numero_id)}: {acao.lower()} registrada às "
                    f"{resultado[descricao['fim']][-5:]}.")
+
+
+def sincronizar_formulario(modulo, item):
+    """
+    Se o item que recebeu a ação está aberto no formulário, leva para lá os
+    campos que mudaram (o resto do que foi digitado é mantido).
+    """
+    m = T.modulos[modulo]
+    if m.id_edicao != item["id"]:
+        return
+    for chave, variavel in m.vars.items():
+        if item[chave] != m.original[chave]:
+            variavel.set(item[chave])
+    m.original = dict(item)
 
 
 def excluir(modulo):

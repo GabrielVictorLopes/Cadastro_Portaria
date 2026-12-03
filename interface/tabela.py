@@ -6,12 +6,13 @@ from tkinter import ttk
 from nucleo.constantes import COLUNAS_TABELA, FONTE
 from nucleo.estado import T, config
 from interface.base import (
-    criar_botao, criar_cartao, criar_quadro, criar_rotulo, criar_texto, registrar)
+    criar_botao, criar_cartao, criar_quadro, criar_rotulo, criar_texto, registrar,
+    rolagem_automatica)
 from interface.arredondado import criar_moldura
 from interface.dashboard import criar_dashboard
 from interface.formulario import duplo_clique, editar, nova_entrada
 from interface.filtros import criar_filtros
-from interface.atualizacao import atualizar_detalhes, ordenar_por
+from interface.atualizacao import alternar_dados_pessoais, atualizar_detalhes, ordenar_por
 from interface.acoes import excluir, exportar, registrar_saida
 
 
@@ -36,10 +37,11 @@ def criar_tabela(pai):
 
     barra_v = ttk.Scrollbar(cartao, orient="vertical", command=T.tabela.yview)
     barra_h = ttk.Scrollbar(cartao, orient="horizontal", command=T.tabela.xview)
-    T.tabela.configure(yscrollcommand=barra_v.set, xscrollcommand=barra_h.set)
     T.tabela.grid(row=0, column=0, sticky="nsew")
     barra_v.grid(row=0, column=1, sticky="ns")
     barra_h.grid(row=1, column=0, sticky="ew")
+    T.tabela.configure(yscrollcommand=rolagem_automatica(barra_v),
+                       xscrollcommand=rolagem_automatica(barra_h))
 
     # Mensagem mostrada por cima da tabela quando não há linhas
     T.rotulo_vazio = criar_rotulo(T.tabela, "", "card", "suave", (FONTE, 11),
@@ -64,8 +66,12 @@ def criar_detalhes(pai):
     """Painel lateral com todos os dados do registro selecionado."""
     cartao, conteudo, _ = criar_cartao(pai, "Registro selecionado")
     cartao.grid(row=0, column=1, sticky="ns", padx=(10, 0))
+    T.botoes_portaria["revelar"] = criar_botao(conteudo, "Mostrar CPF e telefone",
+                                               alternar_dados_pessoais, "cinza", 24)
+    T.botoes_portaria["revelar"].pack(side="bottom", fill="x", pady=(8, 0))
     T.detalhes = criar_texto(conteudo, altura=10, largura=34)
-    barra = ttk.Scrollbar(conteudo, orient="vertical", command=T.detalhes.yview)
+    T.barra_detalhes = barra = ttk.Scrollbar(conteudo, orient="vertical",
+                                             command=T.detalhes.yview)
     T.detalhes.configure(yscrollcommand=barra.set)
     T.detalhes.pack(side="left", fill="both", expand=True)
     barra.pack(side="right", fill="y")
@@ -76,9 +82,13 @@ def criar_barra_acoes(pai):
     faixa = criar_quadro(pai, "fundo")
     faixa.pack(fill="x", pady=(0, 8))
     criar_botao(faixa, "+ Registrar entrada", nova_entrada, "verde", 19).pack(side="left")
-    criar_botao(faixa, "Registrar saída", registrar_saida, "azul", 15)        .pack(side="left", padx=8)
-    criar_botao(faixa, "Editar", editar, "amarelo", 9).pack(side="left")
-    criar_botao(faixa, "Excluir", excluir, "vermelho", 9).pack(side="left", padx=8)
+    T.botoes_portaria = {
+        "saida": criar_botao(faixa, "Registrar saída", registrar_saida, "azul", 15),
+        "editar": criar_botao(faixa, "Editar", editar, "amarelo", 9),
+        "excluir": criar_botao(faixa, "Excluir", excluir, "vermelho", 9)}
+    T.botoes_portaria["saida"].pack(side="left", padx=8)
+    T.botoes_portaria["editar"].pack(side="left")
+    T.botoes_portaria["excluir"].pack(side="left", padx=8)
     criar_botao(faixa, "Exportar", lambda: exportar("filtrados"), "cinza", 10)        .pack(side="left")
     criar_rotulo(faixa, "Ctrl+N nova • Ctrl+R saída • Ctrl+E editar • Del excluir • "
                         "Ctrl+F pesquisar", "fundo", "suave", (FONTE, 9)).pack(side="right")

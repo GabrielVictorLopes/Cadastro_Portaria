@@ -19,8 +19,8 @@ from unittest import mock
 from nucleo.constantes import CONFIG_PADRAO
 from nucleo.estado import S, config, registros
 from nucleo import (
-    autenticacao, calculos, consultas, exportacao, modulos, operacoes, persistencia,
-    validacoes)
+    autenticacao, banco, calculos, consultas, exportacao, modulos, operacoes, persistencia,
+    privacidade, validacoes)
 
 AGORA = datetime(2026, 10, 29, 18, 0)
 HOJE = AGORA.date()
@@ -825,6 +825,137 @@ class TesteModulos(BaseArquivos):
         self.assertEqual(validacoes.validar_dados(dados, AGORA)[1][0], "empresa")
         dados["empresa"] = "Hidráulica Silva"
         self.assertIsNone(validacoes.validar_dados(dados, AGORA)[1])
+
+
+# ======================================================================
+# CORREÇÕES DA VERSÃO 4.1
+# ======================================================================
+class TesteDadosDeExemplo(BaseArquivos):
+    def test_exemplos_em_sistema_vazio_preservam_auditoria_e_ids(self):
+        import popular_banco
+        from nucleo import modulos as M
+        from nucleo import persistencia as P
+        from nucleo.constantes import MODULOS
+        P.carregar_registros()
+        S.proximo_id = 10
+        P.registrar_historico("Cadastro", 9, "Antigo", "evento anterior")
+        self.assertEqual(popular_banco.carregar_exemplos(), (True, None))
+        self.assertEqual(min(r["id"] for r in registros), 10)
+        self.assertGreater(S.proximo_id, max(r["id"] for r in registros) + 2)
+        for modulo in MODULOS:
+            self.assertTrue(M.listar(modulo), modulo)
+        eventos = P.ler_historico()
+        self.assertIn("Antigo", [e["nome"] for e in eventos])
+        quantidade = len(registros)
+        self.assertFalse(popular_banco.carregar_exemplos()[0])      # não duplica
+        self.assertEqual(len(registros), quantidade)
+        registros.clear()
+        P.carregar_registros()
+        self.assertEqual(len(registros), quantidade)
+
+
+class TesteCorrecoes41(BaseArquivos):
+    def setUp(self):
+        super().setUp()
+        S.usuario, S.leitura_falhou = "porteiro", False
+        self.addCleanup(setattr, S, "usuario", "")
+        self.addCleanup(setattr, S, "leitura_falhou", False)
+
+    def test_falha_na_leitura_nao_apaga_os_registros(self):
+        operacoes.operacao_cadastrar(dados_formulario(nome="Ana Lima"))
+        real, chamadas = persistencia.conectar, []
+
+        def conectar_com_falha():
+            chamadas.append(1)
+            if len(chamadas) == 2:          # justamente a leitura dos registros
+                raise sqlite3.OperationalError("database is locked")
+            return real()
+
+        with mock.patch("nucleo.persistencia.conectar", conectar_com_falha):
+            self.assertTrue(persistencia.carregar_registros())
+        ok, erro = operacoes.operacao_cadastrar(dados_formulario(nome="Outra Pessoa"))
+        self.assertFalse(ok)
+        self.assertIn("nada será gravado", erro)
+        persistencia.carregar_registros()
+        self.assertEqual([r["nome"] for r in registros], ["Ana Lima"])
+
+    def test_formulario_antigo_nao_apaga_a_retirada(self):
+        dados, erro = modulos.validar_item("encomendas", {
+            "destinatario": "Ana Lima", "unidade": "101", "remetente": "Loja",
+            "recebida_em": "01/10/2026 09:00"})
+        self.assertIsNone(erro)
+        _, item = modulos.cadastrar_item("encomendas", dados)
+        _, aberto = modulos.consultar_item("encomendas", item["id"])
+        modulos.registrar_acao("encomendas", item["id"], "Ana Lima")
+        ok, _ = modulos.editar_item("encomendas", item["id"], dados, aberto)
+        self.assertFalse(ok)
+        self.assertNotEqual(modulos.buscar_item("encomendas", item["id"])["retirada_em"], "")
+
+    def test_auditoria_grava_usuario_e_valores_mascarados(self):
+        _, novo = operacoes.operacao_cadastrar(dados_formulario())
+        operacoes.operacao_editar(novo["id"], dados_formulario(
+            empresa="Loja X", cpf="529.982.247-25"))
+        evento = persistencia.ler_historico()[0]
+        self.assertEqual(evento["usuario"], "porteiro")
+        self.assertIn('Empresa: vazio → "Loja X"', evento["descricao"])
+        self.assertIn("***.982.247-**", evento["descricao"])
+        self.assertNotIn("529.982.247-25", evento["descricao"])
+
+    def test_banco_da_versao_4_0_ganha_a_coluna_usuario(self):
+        conexao = sqlite3.connect(self.arquivo("portaria.db"))
+        conexao.execute("CREATE TABLE auditoria (id INTEGER PRIMARY KEY AUTOINCREMENT, "
+                        "data_hora TEXT, operacao TEXT, acao TEXT, registro_id TEXT, "
+                        "nome TEXT, descricao TEXT)")
+        conexao.execute("INSERT INTO auditoria VALUES (1,'01/10/2026 09:00:00','Create',"
+                        "'Cadastro','1','Ana','x')")
+        conexao.commit()
+        conexao.close()
+        banco.conectar().close()
+        self.assertEqual(persistencia.ler_historico()[0]["usuario"], "")
+
+    def test_login_ignora_maiusculas_e_e_auditado(self):
+        autenticacao.cadastrar_usuario("joao", "senha123", "porteiro")
+        ok, _, _, nome = autenticacao.autenticar("Joao", "senha123")
+        self.assertEqual((ok, nome), (True, "joao"))
+        self.assertEqual(persistencia.ler_historico()[0]["acao"], "Login")
+        self.assertFalse(autenticacao.autenticar("joao", "errada")[0])
+        self.assertEqual(persistencia.ler_historico()[0]["acao"], "Login recusado")
+        autenticacao.autenticar("minhaSenhaNoCampoErrado", "x")
+        self.assertEqual(persistencia.ler_historico()[0]["nome"], "(usuário inexistente)")
+
+    def test_senha_padrao_nao_pode_voltar(self):
+        autenticacao.garantir_usuario_padrao()
+        autenticacao.alterar_senha("admin", "admin123", "temporaria")
+        self.assertFalse(autenticacao.alterar_senha("admin", "temporaria", "admin123")[0])
+        self.assertFalse(autenticacao.redefinir_senha("admin", "admin123", "porteiro")[0])
+        self.assertFalse(autenticacao.cadastrar_usuario("novo", "admin123", "porteiro")[0])
+
+    def test_mascaras_e_exportacao(self):
+        self.assertEqual(privacidade.mascarar_cpf("529.982.247-25"), "***.982.247-**")
+        self.assertEqual(privacidade.mascarar_telefone("(31) 98765-4321"), "(31) *****-4321")
+        self.assertEqual(privacidade.mascarar_telefone("(31) 3333-4444"), "(31) ****-4444")
+        self.assertEqual(privacidade.mascarar_cpf(""), "")
+        _, linhas = exportacao.linhas_exportacao_registros([registro()], AGORA)
+        self.assertEqual((linhas[0][8], linhas[0][14]), ("(31) ****-4444", "***.444.777-**"))
+        _, linhas = exportacao.linhas_exportacao_registros([registro()], AGORA, completo=True)
+        self.assertEqual(linhas[0][14], "111.444.777-35")
+
+    def test_historico_limpo_mostra_so_o_movimento(self):
+        autenticacao.garantir_usuario_padrao()
+        autenticacao.autenticar("admin", "errada")
+        autenticacao.autenticar("admin", "admin123")
+        autenticacao.alterar_senha("admin", "admin123", "nova_senha")
+        _, novo = operacoes.operacao_cadastrar(dados_formulario())
+        operacoes.operacao_consultar(novo["id"])
+        operacoes.operacao_registrar_saida(novo["id"], "29/10/2026 11:00")
+        eventos = persistencia.ler_historico()
+        limpo = persistencia.filtrar_historico(eventos, mostrar_sistema=False)
+        self.assertEqual([e["acao"] for e in limpo], ["Saída", "Cadastro"])
+        self.assertEqual(len(persistencia.filtrar_historico(eventos)), len(eventos))
+
+    def test_ordenacao_das_tabelas_respeita_datas(self):
+        datas = ["02/01/2026 10:00", "15/12/2025 10:00"]
+        self.assertEqual(sorted(datas, key=consultas.chave_texto), datas[::-1])
 
 
 if __name__ == "__main__":

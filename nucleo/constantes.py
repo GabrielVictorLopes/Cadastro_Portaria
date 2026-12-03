@@ -7,7 +7,7 @@ import re
 # ======================================================================
 # CONSTANTES
 # ======================================================================
-VERSAO = "4.0"
+VERSAO = "4.1"
 
 # Arquivos
 # Pasta dos arquivos de dados: dados/, na pasta do projeto (um nível acima de nucleo/)
@@ -54,7 +54,14 @@ PERIODOS = ["Todos", "Hoje", "Ontem", "Últimos 7 dias", "Últimos 30 dias",
 OPERACAO_CRUD = {"Cadastro": "Create", "Consulta": "Read", "Edição": "Update",
                  "Saída": "Update", "Retirada": "Update", "Devolução": "Update",
                  "Resolução": "Update", "Exclusão": "Delete"}
-ACOES_HISTORICO = list(OPERACAO_CRUD)
+# Eventos auditados que não são CRUD de cadastro
+OPERACOES = dict(OPERACAO_CRUD, **{"Login": "Acesso", "Login recusado": "Acesso",
+                                   "Exportação": "Exportar", "Configuração": "Configurar"})
+ACOES_HISTORICO = list(OPERACOES)
+# A Auditoria mostra, por padrão, só o movimento da portaria (sem estas ações
+# nem os eventos de usuários do sistema)
+ACOES_DO_SISTEMA = ("Consulta", "Login", "Login recusado", "Exportação", "Configuração")
+ACOES_MOVIMENTO = [a for a in ACOES_HISTORICO if a not in ACOES_DO_SISTEMA]
 FILTRO_VEICULO = ["Todos", "Com veículo", "Sem veículo"]
 
 # Campos do cadastro (chave interna -> rótulo mostrado ao usuário)
@@ -82,7 +89,8 @@ COLUNAS_CSV = [("ID", "id"), ("Nome", "nome"), ("Tipo de acesso", "tipo"),
                ("Modelo", "modelo"), ("Cor", "cor"), ("CPF", "cpf")]
 CABECALHO_CSV = [rotulo for rotulo, _ in COLUNAS_CSV]
 CHAVES_CSV = [chave for _, chave in COLUNAS_CSV]
-CABECALHO_HISTORICO = ["Data/Hora", "Operação", "Ação", "ID", "Nome", "Descrição"]
+CABECALHO_HISTORICO = ["Data/Hora", "Usuário", "Operação", "Ação", "ID", "Nome",
+                       "Descrição"]
 
 # Campos obrigatórios e opcionais do cadastro de pessoas
 CAMPOS_OBRIGATORIOS = ("nome", "cpf", "telefone", "tipo", "motivo", "entrada")
@@ -202,6 +210,7 @@ CONFIG_PADRAO = {
     "mostrar_veiculo": True,
     "mostrar_cpf": False,
     "proximo_id": 1,
+    "exemplos_perguntado": False,
 }
 
 TEXTO_SITUACAO = {"Dentro": "● Dentro", "Saiu": "○ Saiu"}

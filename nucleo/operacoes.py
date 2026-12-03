@@ -6,6 +6,7 @@ from nucleo.constantes import CHAVES_TEXTO, ROTULOS
 from nucleo.estado import S, config, registros
 from nucleo.utilitarios import buscar_registro
 from nucleo.calculos import calcular_permanencia
+from nucleo.privacidade import descrever_alteracao
 from nucleo.persistencia import (
     gravar_registros, registrar_historico, salvar_configuracoes)
 from nucleo.validacoes import validar_datas
@@ -63,7 +64,8 @@ def operacao_editar(numero_id, dados):
     registro = buscar_registro(numero_id)
     if registro is None:
         return False, "Este registro não existe mais."
-    alterados = [ROTULOS[k] for k in CHAVES_TEXTO if registro[k] != dados[k]]
+    alterados = [descrever_alteracao(k, ROTULOS[k], registro[k], dados[k])
+                 for k in CHAVES_TEXTO if registro[k] != dados[k]]
 
     def alterar():
         registro.update(dados)
@@ -71,7 +73,7 @@ def operacao_editar(numero_id, dados):
     ok, erro = aplicar_e_salvar(alterar)
     if not ok:
         return False, erro
-    descricao = ("Campos alterados: " + ", ".join(alterados)) if alterados \
+    descricao = ("Campos alterados: " + "; ".join(alterados)) if alterados \
         else "Nenhum campo foi alterado"
     registrar_historico("Edição", numero_id, dados["nome"], descricao)
     return True, registro

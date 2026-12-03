@@ -73,6 +73,33 @@ def garantir_usuario_padrao():
         conexao.close()
 
 
+def nome_canonico(usuario):
+    """O nome como está cadastrado ('Joao' -> 'joao'); se não existir, o próprio texto."""
+    nomes = [u["usuario"] for u in listar_usuarios()]
+    if usuario in nomes:
+        return usuario
+    return next((n for n in nomes if n.casefold() == usuario.casefold()), usuario)
+
+
+def autenticar(usuario, senha):
+    """
+    Login feito na tela: confere a senha e grava na auditoria. Retorna
+    (ok, erro, deve_trocar_senha, nome cadastrado).
+    """
+    nome = nome_canonico(usuario)
+    ok, erro, deve_trocar_senha = verificar_login(nome, senha)
+    if not erro:
+        # Nome inexistente não é gravado: alguém pode ter digitado a senha no campo errado
+        item = buscar_usuario(nome)
+        registrar_historico(
+            "Login" if ok else "Login recusado",
+            codigo_usuario(item["id"]) if item else "",
+            nome if item else "(usuário inexistente)",
+            "Entrada no sistema" if ok else "Usuário ou senha incorretos",
+            usuario=nome if ok else "")
+    return ok, erro, deve_trocar_senha, nome
+
+
 def verificar_login(usuario, senha):
     """
     Confere o usuário e a senha. Retorna (ok, erro, deve_trocar_senha):
@@ -88,7 +115,7 @@ def verificar_login(usuario, senha):
     try:
         linha = conexao.execute(
             "SELECT sal, senha_hash, deve_trocar_senha FROM usuarios WHERE usuario = ?",
-            (usuario,)).fetchone()
+            (nome_canonico(usuario),)).fetchone()
     except sqlite3.Error as erro:
         return False, str(erro), False
     finally:
@@ -137,8 +164,15 @@ def validar_usuario_e_senha(usuario, senha):
     if not PADRAO_USUARIO.match(usuario):
         return ("O nome de usuário deve ter de 3 a 30 caracteres: letras "
                 "sem acento, números, ponto, hífen ou sublinhado.")
+    return validar_senha_nova(senha)
+
+
+def validar_senha_nova(senha, rotulo="A senha"):
+    """Retorna a mensagem de erro, ou '' se a senha pode ser usada."""
     if len(senha) < SENHA_MINIMA:
-        return f"A senha deve ter pelo menos {SENHA_MINIMA} caracteres."
+        return f"{rotulo} deve ter pelo menos {SENHA_MINIMA} caracteres."
+    if senha == SENHA_PADRAO:
+        return f"{rotulo} não pode ser a senha padrão do sistema."
     return ""
 
 
@@ -183,7 +217,7 @@ def _nome_em_uso(usuario, ignorar_id=None):
                for u in listar_usuarios())
 
 
-def cadastrar_usuario(usuario, senha, por):
+def cadastrar_usuario(usuario, senha, por, autor=None):
     """
     Cria um usuário. 'por' é quem fez o cadastro (usuário logado, ou quem
     autorizou na tela de login). Retorna (True, '') ou (False, mensagem).
@@ -206,7 +240,8 @@ def cadastrar_usuario(usuario, senha, por):
     if ok:
         novo = buscar_usuario(usuario)
         registrar_historico("Cadastro", codigo_usuario(novo["id"]) if novo else "", usuario,
-                            f"Usuário do sistema criado (por {por})")
+                            f"Usuário do sistema criado (por {por})",
+                            usuario=por if autor is None else autor)
     return ok, mensagem
 
 
@@ -230,18 +265,21 @@ def criar_usuario(usuario, senha, autorizador, senha_autorizador):
         # A senha padrão é pública (está na documentação): não pode autorizar nada.
         return False, ("O usuário que autoriza ainda usa a senha padrão. Entre com "
                        "ele e troque a senha antes de criar outros usuários.")
-    return cadastrar_usuario(usuario, senha, f"autorizado por {autorizador}")
+    autorizador = nome_canonico(autorizador)
+    return cadastrar_usuario(usuario, senha, f"autorizado por {autorizador}", autorizador)
 
 
 def alterar_senha(usuario, senha_atual, senha_nova):
     """O próprio usuário troca a sua senha (precisa informar a senha atual)."""
+    usuario = nome_canonico(usuario)
     ok, erro, _ = verificar_login(usuario, senha_atual)
     if erro:
         return False, f"Não foi possível consultar o banco de usuários.\n\nDetalhe: {erro}"
     if not ok:
         return False, "Usuário ou senha atual incorretos."
-    if len(senha_nova) < SENHA_MINIMA:
-        return False, f"A nova senha deve ter pelo menos {SENHA_MINIMA} caracteres."
+    mensagem = validar_senha_nova(senha_nova, "A nova senha")
+    if mensagem:
+        return False, mensagem
     if senha_nova == senha_atual:
         return False, "A nova senha deve ser diferente da atual."
     ok, erro = trocar_senha(usuario, senha_nova)
@@ -249,7 +287,7 @@ def alterar_senha(usuario, senha_atual, senha_nova):
         return False, f"Não foi possível salvar a nova senha.\n\nDetalhe: {erro}"
     item = buscar_usuario(usuario)
     registrar_historico("Edição", codigo_usuario(item["id"]) if item else "", usuario,
-                        "Senha alterada pelo próprio usuário")
+                        "Senha alterada pelo próprio usuário", usuario=usuario)
     return True, ""
 
 
@@ -261,15 +299,16 @@ def redefinir_senha(usuario, senha_nova, por):
     item = buscar_usuario(usuario)
     if item is None:
         return False, "Este usuário não existe mais."
-    if len(senha_nova) < SENHA_MINIMA:
-        return False, f"A senha deve ter pelo menos {SENHA_MINIMA} caracteres."
+    mensagem = validar_senha_nova(senha_nova)
+    if mensagem:
+        return False, mensagem
     sal_hex = os.urandom(16).hex()
     ok, mensagem = _executar(
         "UPDATE usuarios SET sal = ?, senha_hash = ?, deve_trocar_senha = 1 WHERE id = ?",
         (sal_hex, gerar_hash(senha_nova, sal_hex), item["id"]))
     if ok:
         registrar_historico("Edição", codigo_usuario(item["id"]), usuario,
-                            f"Senha redefinida por {por} (troca obrigatória no próximo login)")
+                            f"Senha redefinida por {por} (troca obrigatória no próximo login)", usuario=por)
     return ok, mensagem
 
 
@@ -286,7 +325,7 @@ def renomear_usuario(usuario, novo_nome, por):
                              (novo_nome, item["id"]))
     if ok:
         registrar_historico("Edição", codigo_usuario(item["id"]), novo_nome,
-                            f"Usuário renomeado de {usuario} para {novo_nome} (por {por})")
+                            f"Usuário renomeado de {usuario} para {novo_nome} (por {por})", usuario=por)
     return ok, mensagem
 
 
@@ -302,5 +341,5 @@ def excluir_usuario(usuario, por):
     ok, mensagem = _executar("DELETE FROM usuarios WHERE id = ?", (item["id"],))
     if ok:
         registrar_historico("Exclusão", codigo_usuario(item["id"]), usuario,
-                            f"Usuário do sistema excluído (por {por})")
+                            f"Usuário do sistema excluído (por {por})", usuario=por)
     return ok, mensagem

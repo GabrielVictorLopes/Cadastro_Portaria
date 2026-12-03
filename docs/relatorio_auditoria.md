@@ -5,6 +5,18 @@ documentação do **Cadastro de Portaria**. O relatório lista cada problema
 encontrado, a evidência, a correção aplicada e o teste que comprova a
 correção. Ao final, estão os riscos que permanecem e as recomendações.
 
+> **Atualização — versão 4.1.** As seções abaixo descrevem a versão 3.1. Na 4.1:
+>
+> | Problema | Correção |
+> |----------|----------|
+> | Falha ao ler o banco na abertura permitia apagar os registros no cadastro seguinte | A gravação é bloqueada até reabrir o sistema |
+> | Salvar um formulário aberto apagava a retirada ou devolução | O formulário é sincronizado e dados antigos são recusados |
+> | Auditoria sem o usuário, sem acessos nem exportações | Coluna Usuário e novos eventos; edições com valor anterior e novo |
+> | CPF e telefone expostos no painel, nas listas e na exportação | Mascarados por padrão |
+> | Login diferenciava maiúsculas; senha padrão podia voltar | Corrigidos |
+>
+> Cada correção do núcleo tem teste em `testes/test_nucleo.py`.
+
 ## Sumário
 
 1. [Resumo executivo](#1-resumo-executivo)
@@ -69,7 +81,7 @@ por soma de verificação antes e depois dos testes).
 
 | | |
 |-|-|
-| **Problema** | `dados/registros.csv`, `historico.csv` e o backup, com nomes e telefones reais, estavam versionados no Git. O commit `f78d6e8` está em `origin/main` (GitHub). |
+| **Problema** | `dados/registros.csv`, `historico.csv` e o backup, com nomes e telefones reais, estavam versionados no Git. O commit que os continha foi publicado no GitHub. |
 | **Risco** | Exposição de dados pessoais a qualquer pessoa com acesso ao repositório (LGPD). |
 | **Correção** | Criado o [`.gitignore`](../.gitignore) (`dados/`, `__pycache__/`, `*.tmp`) e removidos do índice com `git rm --cached` (os arquivos continuam no disco). |
 | **Pendente** | Reescrever o histórico remoto. É uma ação destrutiva e afeta outras pessoas, por isso não foi executada sem autorização. Veja a [seção 6](#6-riscos-residuais-e-recomendações). |

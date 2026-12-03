@@ -14,14 +14,14 @@ from interface.aba_historico import criar_aba_historico
 from interface.aba_modulo import atualizar_modulo, criar_aba_modulo
 from interface.aba_usuarios import atualizar_usuarios, criar_aba_usuarios
 from interface.aba_configuracoes import (
-    criar_aba_configuracoes, criar_aba_sobre, salvar_configuracoes_da_tela)
+    criar_aba_configuracoes, salvar_configuracoes_da_tela)
 
 
 # ======================================================================
 # NAVEGAÇÃO (abas)
 # ======================================================================
 # Títulos sem espaços extras: o espaçamento vem do estilo (TNotebook.Tab), e assim as
-# nove abas cabem na largura mínima da janela (1000 px)
+# oito abas cabem na largura mínima da janela (1000 px)
 ABAS = [("portaria", "Portaria", criar_aba_portaria),
         ("encomendas", "Encomendas", lambda aba: criar_aba_modulo(aba, "encomendas")),
         ("chaves", "Chaves", lambda aba: criar_aba_modulo(aba, "chaves")),
@@ -29,8 +29,7 @@ ABAS = [("portaria", "Portaria", criar_aba_portaria),
         ("autorizados", "Autorizados", lambda aba: criar_aba_modulo(aba, "autorizados")),
         ("configuracoes", "Configurações", criar_aba_configuracoes),
         ("usuarios", "Usuários", criar_aba_usuarios),
-        ("historico", "Histórico", criar_aba_historico),
-        ("sobre", "Sobre / Ajuda", criar_aba_sobre)]
+        ("historico", "Auditoria", criar_aba_historico)]
 
 
 def criar_abas():

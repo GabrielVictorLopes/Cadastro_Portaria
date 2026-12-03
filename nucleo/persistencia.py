@@ -12,8 +12,8 @@ else:
     import fcntl
 
 from nucleo.constantes import (
-    ARQ_BANCO, ARQ_CONFIG, ARQ_HISTORICO, ARQ_REGISTROS, ARQ_TRAVA, CHAVES_CSV,
-    CONFIG_PADRAO, FORMATO_DATA_HORA, FORMATO_EVENTO, OPERACAO_CRUD, PALETAS, TIPOS)
+    ACOES_DO_SISTEMA, ARQ_BANCO, ARQ_CONFIG, ARQ_HISTORICO, ARQ_REGISTROS, ARQ_TRAVA, CHAVES_CSV,
+    CONFIG_PADRAO, FORMATO_DATA_HORA, FORMATO_EVENTO, OPERACAO_CRUD, OPERACOES, PALETAS, TIPOS)
 from nucleo.banco import COLUNAS_REGISTRO, conectar
 from nucleo.estado import S, config, registros
 from nucleo.utilitarios import (
@@ -86,6 +86,10 @@ def salvar_configuracoes():
         return False
 
 
+ERRO_SEM_LEITURA = ("Os registros não puderam ser lidos quando o sistema abriu. Para não "
+                    "apagar dados, nada será gravado: feche o sistema e abra de novo.")
+
+
 # ======================================================================
 # PERSISTÊNCIA: REGISTROS (banco SQLite)
 # ======================================================================
@@ -94,6 +98,10 @@ def gravar_registros():
     Grava a lista 'registros' na tabela 'registros' em uma única transação:
     ou tudo é salvo, ou nada muda no banco. Retorna (ok, mensagem_de_erro).
     """
+    # A gravação substitui a tabela inteira: sem ter lido o banco antes, a lista
+    # na memória está incompleta e gravá-la apagaria os registros antigos.
+    if S.leitura_falhou:
+        return False, ERRO_SEM_LEITURA
     try:
         conexao = conectar()
     except (sqlite3.Error, OSError) as erro:
@@ -121,6 +129,7 @@ def carregar_registros():
     Retorna uma lista de avisos (textos) para mostrar ao usuário.
     """
     registros.clear()
+    S.leitura_falhou = False
     avisos = importar_historico_csv()
     # A auditoria também guarda os IDs já usados: mesmo que configuracoes.json
     # se perca, um ID de registro excluído não volta a ser usado.
@@ -134,8 +143,9 @@ def carregar_registros():
         finally:
             conexao.close()
     except (sqlite3.Error, OSError) as erro:
+        S.leitura_falhou = True
         return avisos + [f"Não foi possível ler o banco de dados ({ARQ_BANCO}).\n"
-                         f"Detalhe: {erro}"]
+                         f"{ERRO_SEM_LEITURA}\nDetalhe: {erro}"]
     for linha in linhas:
         registros.append(dict(zip(COLUNAS_REGISTRO, linha)))
 
@@ -332,13 +342,14 @@ def importar_historico_csv():
 
 
 # ======================================================================
-# PERSISTÊNCIA: AUDITORIA (só operações CRUD sobre os cadastros)
+# PERSISTÊNCIA: AUDITORIA (operações CRUD, acessos, exportações e configurações)
 # ======================================================================
-def registrar_historico(acao, numero_id, nome, descricao):
+def registrar_historico(acao, numero_id, nome, descricao, usuario=None):
     """
     Grava uma linha na tabela de auditoria. Retorna True se gravou.
-    'acao' é Cadastro, Consulta, Edição, Saída ou Exclusão; a operação CRUD
-    correspondente (Create, Read, Update, Delete) é gravada junto.
+    'acao' é uma das chaves de OPERACOES; a operação correspondente
+    (Create, Read, Update, Delete, Acesso...) é gravada junto. 'usuario' é quem
+    fez a ação (se não for informado, o usuário conectado).
     """
     try:
         conexao = conectar()
@@ -346,9 +357,10 @@ def registrar_historico(acao, numero_id, nome, descricao):
             with conexao:
                 conexao.execute(
                     "INSERT INTO auditoria (data_hora, operacao, acao, registro_id, nome, "
-                    "descricao) VALUES (?, ?, ?, ?, ?, ?)",
-                    (datetime.now().strftime(FORMATO_EVENTO), OPERACAO_CRUD[acao], acao,
-                     str(numero_id), nome, descricao))
+                    "descricao, usuario) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                    (datetime.now().strftime(FORMATO_EVENTO), OPERACOES[acao], acao,
+                     str(numero_id), nome, descricao,
+                     S.usuario if usuario is None else usuario))
         finally:
             conexao.close()
         return True
@@ -363,14 +375,14 @@ def ler_historico():
         conexao = conectar()
         try:
             linhas = conexao.execute(
-                "SELECT data_hora, operacao, acao, registro_id, nome, descricao "
+                "SELECT data_hora, operacao, acao, registro_id, nome, descricao, usuario "
                 "FROM auditoria ORDER BY id DESC").fetchall()
         finally:
             conexao.close()
     except (sqlite3.Error, OSError):
         return []
     return [{"data": l[0], "operacao": l[1], "acao": l[2], "id": l[3], "nome": l[4],
-             "descricao": l[5]} for l in linhas]
+             "descricao": l[5], "usuario": l[6]} for l in linhas]
 
 
 def maior_id_historico():
@@ -379,15 +391,24 @@ def maior_id_historico():
     return max(ids, default=0)
 
 
-def filtrar_historico(eventos, texto="", acao="Todas", data_ini=None, data_fim=None):
+def eh_evento_do_sistema(evento):
+    """Consultas, acessos, exportações, configurações e alterações de usuários."""
+    return evento["acao"] in ACOES_DO_SISTEMA or evento["id"].startswith("USR-")
+
+
+def filtrar_historico(eventos, texto="", acao="Todas", data_ini=None, data_fim=None,
+                      mostrar_sistema=True):
     """Filtra eventos do histórico por texto, tipo de ação e período."""
     texto = remover_acentos(texto.strip())
     resultado = []
     for e in eventos:
+        if not mostrar_sistema and eh_evento_do_sistema(e):
+            continue
         if acao != "Todas" and e["acao"] != acao:
             continue
         if texto != "":
-            campos = (e["nome"], e["descricao"], e["id"], e["acao"], e["operacao"])
+            campos = (e["nome"], e["descricao"], e["id"], e["acao"], e["operacao"],
+                      e.get("usuario", ""))
             if not any(texto in remover_acentos(c) for c in campos):
                 continue
         if data_ini is not None or data_fim is not None:

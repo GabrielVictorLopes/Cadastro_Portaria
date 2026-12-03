@@ -143,7 +143,10 @@ def aplicar_estilo_arredondado(raiz, paleta):
             nome = nome_botao(nome_estilo, var)
             normal = imagem(f"{nome}.n", tam, RAIO, paleta[cor], fundo)
             hover = imagem(f"{nome}.h", tam, RAIO, paleta[cor_hover], fundo)
-            elemento(f"{nome}.borda", normal, ("pressed", hover), ("active", hover),
+            apagado = imagem(f"{nome}.d", tam, RAIO, fundo, fundo,
+                             paleta["borda"], 1.5)
+            elemento(f"{nome}.borda", normal, ("disabled", apagado),
+                     ("pressed", hover), ("active", hover),
                      ("focus", hover), borda=RAIO + 2)
             estilo.layout(nome, [(f"{nome}.borda", {"sticky": "nsew", "children": [
                 ("Button.padding", {"sticky": "nsew", "children": [
