@@ -1,0 +1,53 @@
+diff --git a/.gitignore b/.gitignore
+index dbed0bc..21b1d2e 100644
+--- a/.gitignore
++++ b/.gitignore
+@@ -7,3 +7,8 @@ __pycache__/
+ 
+ # Arquivos temporários
+ *.tmp
++
++# Geração do executável
++build/
++dist/
++*.spec
+diff --git a/interface/inicializacao.py b/interface/inicializacao.py
+index 79cc2b5..67d200a 100644
+--- a/interface/inicializacao.py
++++ b/interface/inicializacao.py
+@@ -54,7 +54,8 @@ def mostrar_erro_inesperado(tipo, valor, rastro):
+     (o que acontece ao abrir sem terminal), avisa o usuário. Os dados já
+     salvos não são afetados.
+     """
+-    traceback.print_exception(tipo, valor, rastro, file=sys.stderr)
++    if sys.stderr is not None:          # no executável não há terminal
++        traceback.print_exception(tipo, valor, rastro, file=sys.stderr)
+     messagebox.showerror("Erro inesperado",
+                          "Ocorreu um erro inesperado nesta ação.\n"
+                          "Os dados já salvos não foram afetados.\n\n"
+diff --git a/nucleo/constantes.py b/nucleo/constantes.py
+index a54199f..2051374 100644
+--- a/nucleo/constantes.py
++++ b/nucleo/constantes.py
+@@ -2,6 +2,7 @@
+ 
+ import os
+ import re
++import sys
+ 
+ 
+ # ======================================================================
+@@ -11,7 +12,12 @@ VERSAO = "4.1"
+ 
+ # Arquivos
+ # Pasta dos arquivos de dados: dados/, na pasta do projeto (um nível acima de nucleo/)
+-PASTA_PROJETO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
++# No executável, __file__ aponta para uma pasta temporária (apagada ao fechar):
++# os dados precisam ficar ao lado do .exe.
++if getattr(sys, "frozen", False):
++    PASTA_PROJETO = os.path.dirname(os.path.abspath(sys.executable))
++else:
++    PASTA_PROJETO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+ PASTA_DADOS = os.path.join(PASTA_PROJETO, "dados")
+ ARQ_BANCO = "portaria.db"       # banco SQLite: registros, auditoria e usuários
+ ARQ_BANCO_ANTIGO = "usuarios.db"  # versão 3.x: só os usuários (renomeado para ARQ_BANCO)

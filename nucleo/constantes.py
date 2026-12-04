@@ -2,6 +2,7 @@
 
 import os
 import re
+import sys
 
 
 # ======================================================================
@@ -11,7 +12,12 @@ VERSAO = "4.1"
 
 # Arquivos
 # Pasta dos arquivos de dados: dados/, na pasta do projeto (um nível acima de nucleo/)
-PASTA_PROJETO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+# No executável, __file__ aponta para uma pasta temporária (apagada ao fechar):
+# os dados precisam ficar ao lado do .exe.
+if getattr(sys, "frozen", False):
+    PASTA_PROJETO = os.path.dirname(os.path.abspath(sys.executable))
+else:
+    PASTA_PROJETO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PASTA_DADOS = os.path.join(PASTA_PROJETO, "dados")
 ARQ_BANCO = "portaria.db"       # banco SQLite: registros, auditoria e usuários
 ARQ_BANCO_ANTIGO = "usuarios.db"  # versão 3.x: só os usuários (renomeado para ARQ_BANCO)

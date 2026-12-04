@@ -54,7 +54,8 @@ def mostrar_erro_inesperado(tipo, valor, rastro):
     (o que acontece ao abrir sem terminal), avisa o usuário. Os dados já
     salvos não são afetados.
     """
-    traceback.print_exception(tipo, valor, rastro, file=sys.stderr)
+    if sys.stderr is not None:          # no executável não há terminal
+        traceback.print_exception(tipo, valor, rastro, file=sys.stderr)
     messagebox.showerror("Erro inesperado",
                          "Ocorreu um erro inesperado nesta ação.\n"
                          "Os dados já salvos não foram afetados.\n\n"
