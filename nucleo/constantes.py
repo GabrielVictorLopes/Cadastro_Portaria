@@ -8,7 +8,7 @@ import sys
 # ======================================================================
 # CONSTANTES
 # ======================================================================
-VERSAO = "4.1"
+VERSAO = "4.2"
 
 # Arquivos
 # Pasta dos arquivos de dados: dados/, na pasta do projeto (um nível acima de nucleo/)
