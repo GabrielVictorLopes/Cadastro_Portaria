@@ -6,6 +6,7 @@ from datetime import datetime
 
 from nucleo.constantes import ANO_MINIMO, CARACTERES_INVALIDOS_NOME, MAX_COR, MAX_NOME
 from nucleo.utilitarios import converter_data, converter_data_simples
+from nucleo.validacoes import situacao_digitacao
 from interface.base import cor
 
 
@@ -116,6 +117,13 @@ def aplicar_mascara(variavel, campo, modelo, maximo, rotulo_dica=None,
         campo.icursor(posicao_do_cursor(novo, digitos_antes))
     if rotulo_dica is not None:
         atualizar_dica_data(rotulo_dica, novo, dica_padrao, com_hora)
+
+
+def atualizar_dica_documento(rotulo, chave, texto, dica_padrao, terminou=False):
+    """Texto de ajuda que diz, durante a digitação, se o CPF ou telefone está certo."""
+    estado, mensagem = situacao_digitacao(chave, texto, terminou)
+    cores = {"vazio": "suave", "incompleto": "suave", "erro": "vermelho", "ok": "verde"}
+    rotulo.configure(text=mensagem or dica_padrao, fg=cor(cores[estado]))
 
 
 def atualizar_dica_data(rotulo, texto, dica_padrao, com_hora=True):

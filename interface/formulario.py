@@ -14,8 +14,8 @@ from nucleo.validacoes import (
 from nucleo.operacoes import operacao_cadastrar, operacao_consultar, operacao_editar
 from nucleo.modulos import buscar_autorizacao
 from interface.mascaras import (
-    aplicar_filtro_texto, aplicar_mascara, limpar_placa, limpar_texto_cor,
-    limpar_texto_livre, limpar_texto_nome, modelo_telefone)
+    aplicar_filtro_texto, aplicar_mascara, atualizar_dica_documento, limpar_placa,
+    limpar_texto_cor, limpar_texto_livre, limpar_texto_nome, modelo_telefone)
 from interface.base import (
     cor, criar_botao, criar_campo_texto, criar_cartao, criar_lista, criar_quadro,
     criar_rotulo, ir_para_aba, mostrar_status, registrar)
@@ -314,6 +314,17 @@ def ligar_filtros_de_digitacao():
         v["telefone"], c["telefone"], modelo_telefone, 11))
     v["cpf"].trace_add("write", lambda *a: aplicar_mascara(
         v["cpf"], c["cpf"], MASCARA_CPF[0], MASCARA_CPF[1]))
+
+    # Depois das máscaras: avisa na hora se o CPF ou o telefone está errado
+    def dica(chave, terminou=False):
+        atualizar_dica_documento(T.dicas[chave], chave, v[chave].get(),
+                                 DICAS_FORMULARIO[chave], terminou)
+
+    for chave in ("cpf", "telefone"):
+        v[chave].trace_add("write", lambda *a, k=chave: dica(k))
+        # A máscara muda o texto dentro do próprio "write": confere de novo ao soltar a tecla
+        c[chave].bind("<KeyRelease>", lambda e, k=chave: dica(k), add="+")
+        c[chave].bind("<FocusOut>", lambda e, k=chave: dica(k, True), add="+")
 
 
 # ======================================================================

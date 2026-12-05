@@ -131,6 +131,18 @@ class TesteValidacaoCampos(BaseTeste):
         self.assertEqual(self.validar(motivo="Passeio")[1][0], "motivo")
         self.assertEqual(self.validar(motivo="")[1][0], "motivo")       # obrigatório
 
+    def test_situacao_durante_a_digitacao(self):
+        casos = [("cpf", "", "vazio"), ("cpf", "129.059", "incompleto"),
+                 ("cpf", "129.059.516-05", "ok"), ("cpf", "129.059.516-06", "erro"),
+                 ("telefone", "(3", "incompleto"), ("telefone", "(23) 9", "erro"),
+                 ("telefone", "(37) 9881-9991", "erro"),
+                 ("telefone", "(37) 99881-9991", "ok"),
+                 ("telefone", "(31) 3333-4444", "ok")]
+        for chave, texto, esperado in casos:
+            with self.subTest(texto=texto):
+                self.assertEqual(validacoes.situacao_digitacao(chave, texto)[0], esperado)
+        self.assertEqual(validacoes.situacao_digitacao("cpf", "129", True)[0], "erro")
+
     def test_telefone(self):
         self.assertEqual(validacoes.validar_telefone("3133334444"), (True, "(31) 3333-4444"))
         self.assertEqual(validacoes.validar_telefone(""), (True, ""))

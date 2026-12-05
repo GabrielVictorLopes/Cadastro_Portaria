@@ -1,0 +1,43 @@
+name: Release do executável
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+
+      - name: Instalar o PyInstaller
+        run: python -m pip install pyinstaller
+
+      - name: Rodar os testes
+        run: python -m unittest discover -s testes -t . -v
+
+      - name: Gerar o executável
+        run: >
+          python -m PyInstaller --noconfirm --clean --onefile --windowed
+          --name CadastroPortaria --icon icone.ico
+          --add-data "interface/imagens;interface/imagens" index.py
+
+      - name: Publicar o release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          versao="v$(python -c 'from nucleo.constantes import VERSAO; print(VERSAO)')"
+          if [ "$GITHUB_REF_TYPE" = "tag" ]; then versao="$GITHUB_REF_NAME"; fi
+          gh release create "$versao" dist/CadastroPortaria.exe \
+            --target "$GITHUB_SHA" \
+            --title "Cadastro de Portaria $versao" \
+            --notes "Executável para Windows. Coloque em uma pasta com permissão de gravação."

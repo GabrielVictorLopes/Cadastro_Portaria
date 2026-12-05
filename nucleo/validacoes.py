@@ -106,6 +106,8 @@ def validar_telefone(texto):
         return False, f"O DDD {digitos[:2]} não existe."
     if len(digitos) == 11 and digitos[2] != "9":
         return False, "Telefone com 11 dígitos deve começar com 9 depois do DDD."
+    if len(digitos) == 10 and digitos[2] == "9":    # fixo não começa com 9
+        return False, "Celular incompleto: são 11 dígitos, com DDD."
     return True, formatar_telefone(digitos)
 
 
@@ -151,6 +153,30 @@ def validar_cpf(texto):
         if int(digitos[quantidade]) != digito_verificador_cpf(digitos, quantidade):
             return False, "CPF inválido (dígito verificador não confere)."
     return True, formatar_cpf(digitos)
+
+
+def situacao_digitacao(chave, texto, terminou=False):
+    """
+    Avalia o CPF ou o telefone enquanto é digitado. Retorna (estado, mensagem),
+    com estado "vazio", "incompleto", "erro" ou "ok". Com terminou=True (o
+    cursor saiu do campo), um número incompleto passa a ser erro.
+    """
+    digitos = "".join(c for c in texto if c.isdigit())
+    if digitos == "":
+        return "vazio", ""
+    if chave == "cpf":
+        nome, minimo, validar = "CPF", 11, validar_cpf
+    else:
+        nome, minimo, validar = "Telefone", 10, validar_telefone
+        if len(digitos) >= 2 and digitos[:2] not in DDDS_VALIDOS:
+            return "erro", f"O DDD {digitos[:2]} não existe."
+    if len(digitos) < minimo:
+        mensagem = f"Faltam {minimo - len(digitos)} dígito(s)"
+        if terminou:
+            return "erro", f"{nome} incompleto. {mensagem}"
+        return "incompleto", mensagem
+    ok, resultado = validar(texto)
+    return ("ok", f"{nome} válido") if ok else ("erro", resultado)
 
 
 def validar_dados(dados, agora_dt=None):
